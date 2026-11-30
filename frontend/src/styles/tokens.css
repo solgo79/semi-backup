@@ -1,0 +1,26 @@
+:root {
+  /* 색 */
+  --color-primary: #2e7d32;
+  --color-primary-hover: #1b5e20;
+  --color-bg: #f6f8f6;
+  --color-surface: #ffffff;
+  --color-border: #dfe5df;
+  --color-text: #1f2a1f;
+  --color-text-sub: #5f6b5f;
+  --color-danger: #d32f2f;
+  --color-up: #d32f2f;    /* 가격 상승 */
+  --color-down: #1565c0;  /* 가격 하락 */
+
+  /* 글꼴 */
+  --font-base: 'Noto Sans KR', system-ui, sans-serif;
+  --text-sm: 13px;
+  --text-md: 15px;
+  --text-lg: 20px;
+
+  /* 간격·모양 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 16px;
+  --space-4: 24px;
+  --radius: 8px;
+}
