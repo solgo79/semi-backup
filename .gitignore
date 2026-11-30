@@ -5,4 +5,5 @@ venv/
 .venv/
 __pycache__/
 *.pyc
-app/idpwd.txt
+backend/app/idpwd.txt
+.ipynb_checkpoints/

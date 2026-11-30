@@ -1,8 +1,22 @@
 # ERD 테이블 정의서
 
-정리일: 2026-11-27 (v2.3, 시세 이탈 알림 확인 기록) · 기준: 요구사항 정의서 v3.0, `가상데이터_컬럼정의서.md` · DB: MySQL 8 (utf8mb4)
+정리일: 2026-11-30 (v2.6, 안전 재고 비율·in_date 정리) · 기준: 요구사항 정의서 v3.0, `가상데이터_컬럼정의서.md` · DB: MySQL 8 (utf8mb4)
 
 ## 바뀐 점
+
+### v2.6 (2026-11-30): 안전 재고 비율, in_date 삭제
+
+- **`setting.safety_rate` 추가:** 발주량 추천의 안전 재고 비율(REQ-35). 기본값 0.05(5%, 2026-11-30 확정). 판매량 모델이 테스트 구간에서 2.1% 적게 예측해(Bias −2.1%) 그만큼 메우고 조금 여유를 둔다.
+- **`inventory_lot.in_date` 삭제:** 경매 당일 입고라 항상 `auction_date`와 같다. 입고일이 필요한 곳은 `auction_date`를 쓴다. 소비기한 = `auction_date` + `shelf_days`.
+
+### v2.5 (2026-11-30): 입고 소요일 없앰
+
+- **`setting.lead_days` 삭제:** 실제로는 경매 당일 낙찰받아 당일 거래한다. 그래서 입고일 = 경매일이다. 입고일이 오늘 뒤인 입고 건(도착 예정)이 생기지 않아, 발주량 추천이 이미 산 물량을 또 추천하는 문제도 없어진다.
+- **`lot.in_date`:** v2.5에서는 `in_date = auction_date`로 두었다가 v2.6에서 없앴다.
+
+### v2.4 (2026-11-30): 선택 기능 RTR
+
+- **새 테이블 `refresh_token` (15절, 선택):** REQ-48(리프레시 토큰 순환)을 넣을 때만 만든다. 넣지 않으면 이 테이블 없이 액세스 토큰(8시간★) 하나만 쓴다. 다른 테이블은 바뀌지 않는다.
 
 ### v2.3 (2026-11-27): 시세 이탈 알림 확인 기록, 판매 가능 품종 7일
 
@@ -59,6 +73,8 @@
   - `price_contract`, `price_contract_line`: 가격 계약 (REQ-11~14)
   - `auction_price`: 마스터 CSV를 넣는 곳 (REQ-11, 31, 33)
   - `sales_forecast`, `price_forecast`: 예측 결과 저장 (REQ-40)
+  - `price_alert_check`: 시세 이탈 알림 확인 기록 (REQ-31)
+  - `refresh_token`: 리프레시 토큰 순환 (REQ-48, 선택)
 - **새로 넣은 컬럼.** `setting`에 `base_date`(REQ-38), `min_margin`, `contract_start`(REQ-10)를 넣었다.
 - **테이블로 두지 않은 것.** 아래 기능은 저장하지 않고 요청할 때 계산한다.
   - 알림: 소비기한 임박, 재고 부족, 시세 이탈 (REQ-29~31)
@@ -78,6 +94,7 @@ erDiagram
     account |o--o{ price_contract_line : "바꾼 관리자"
     price_contract_line ||--o| price_alert_check : "시세 이탈 알림 확인"
     account |o--o{ price_alert_check : "확인한 관리자"
+    account ||--o{ refresh_token : "리프레시 토큰 (선택)"
     product ||--o{ price_contract_line : ""
     client ||--o{ customer_order : "주문"
     price_contract ||--o{ customer_order : "주문 단가 근거"
@@ -170,6 +187,12 @@ erDiagram
         date valid_from PK,FK
         varchar checked_by FK
     }
+    refresh_token {
+        bigint token_id PK
+        varchar account_id FK
+        char token_hash UK
+        char family_id
+    }
 ```
 
 `product`는 `item_code`와 `kind_code` 두 컬럼을 합친 키로 연결된다.
@@ -205,7 +228,7 @@ erDiagram
 | id | TINYINT | PK | N | 1 | 항상 1. `CHECK (id = 1)` |
 | base_margin | DECIMAL(5,4) | | N | 0.2500 | 기본 수익률 ★ |
 | min_margin | DECIMAL(5,4) | | N | 0.1000 | 최소 수익률 ★. 계약가 추천의 하한 (REQ-11) |
-| lead_days | TINYINT | | N | 1 | 입고 소요일 ★ |
+| safety_rate | DECIMAL(5,4) | | N | 0.0500 | 안전 재고 비율 5% (2026-11-30 확정). 발주량 추천에서 예측 판매량에 곱해 더한다 (REQ-35) |
 | contract_start | DATE | | N | | 계약 주기의 첫 시작일. 계약 기간은 이 날부터 14일씩 이어진다 |
 | base_date | DATE | | N | | 기준 날짜('오늘'). 시연 기본값은 2026-10-30(금). 데이터 마지막 날(11-21)의 3주 전인 10-31이 토요일이라 하루 당겼다 (2026-11-27 결정) |
 
@@ -270,7 +293,7 @@ erDiagram
 - 어느 날의 계약가 = 그 계약에서 `valid_from <= 그날`인 행 중 `valid_from`이 가장 늦은 행.
 - 같은 날 두 번 바꾸면 그날 행을 덮어쓴다. `valid_from`이 같기 때문이다. 이미 접수된 주문은 `order_line.unit_price`에 값이 남아 있어서 바뀌지 않는다.
 - 줄을 빼는 것(REQ-12)은 확정하기 전 초안에서만 한다.
-- 확정 뒤에 팔지 않으려면 `valid_from = 오늘`, `is_active = 0`인 행을 추가한다. 행을 지우면 수정 이력과 계약 수익성 비교(REQ-27)가 깨진다.
+- 확정 뒤에 팔지 않으려면 `valid_from = 오늘`, `is_active = 0`인 행을 추가한다. 행을 지우면 수정 이력이 깨진다. 계약 수익성 비교(REQ-27)는 출고 금액 ÷ 출고량으로 계산하므로 계약 줄을 쓰지 않는다.
 - 그날 `is_active = 0`인 품종은 주문할 수 없다.
 - 중단 행의 가격 열(`recent_price`~`unit_price`)은 직전 행 값을 그대로 복사한다. NOT NULL과 CHECK(`unit_price > 0`) 때문이다.
 - `CHECK (unit_price > 0 AND suggested_price > 0 AND buffer_rate BETWEEN 0 AND 1)`
@@ -354,9 +377,8 @@ erDiagram
 | lot_id | VARCHAR(20) | PK | N | | 입고 건 번호 (LOT-20261030-000001, 19자) |
 | item_code | VARCHAR(6) | FK → product | N | | |
 | kind_code | VARCHAR(2) | FK → product | N | | |
-| auction_date | DATE | | N | | 경매에서 산 날 |
-| in_date | DATE | | N | | 입고일 = auction_date + lead_days |
-| expire_date | DATE | | N | | 소비기한 = in_date + shelf_days |
+| auction_date | DATE | | N | | 경매에서 산 날 = 입고일 (경매 당일 입고) |
+| expire_date | DATE | | N | | 소비기한 = auction_date + shelf_days |
 | in_qty | INT | | N | | 입고량 (kg) |
 | in_price | INT | | N | | 낙찰가 (원/kg). 계약 수익성 비교(REQ-27)의 실제 원가 |
 | total_amount | BIGINT | | N | | in_qty × in_price |
@@ -432,6 +454,30 @@ erDiagram
 - admin이 계약가를 바꾸면 `valid_from`이 새 날짜인 줄이 생긴다. 새 줄에는 확인 기록이 없으므로, 새 가격도 위험하면 알림이 다시 뜬다.
 - 같은 날 다시 바꾸면 그날 줄을 덮어쓰므로(5절) 확인 기록이 그대로 남는다. 확인한 뒤 같은 날 가격을 고친 경우라 다시 띄우지 않아도 된다.
 - 확인 API(36번)는 같은 줄을 두 번 확인해도 200을 돌려주고 바꾸지 않는다 (`INSERT IGNORE`).
+- 처음에는 비어 있다. 가상 데이터 CSV는 없다.
+
+## 15. refresh_token — 리프레시 토큰 순환 (REQ-48, 선택, v2.4)
+
+RTR을 넣을 때만 만든다. 로그인(API 1번)과 토큰 갱신(44번)이 행을 넣고, 갱신·로그아웃(45번)·탈취 감지가 행을 막는다.
+
+| 컬럼 | 타입 | 키 | NULL | 기본값 | 설명 |
+| --- | --- | --- | --- | --- | --- |
+| token_id | BIGINT | PK | N | AUTO_INCREMENT | |
+| account_id | VARCHAR(10) | FK → account (ON DELETE CASCADE) | N | | 토큰 주인 |
+| token_hash | CHAR(64) | UK | N | | 토큰 원문의 SHA-256 해시. 원문은 저장하지 않는다 |
+| family_id | CHAR(36) | | N | | 한 번의 로그인에서 이어진 토큰 묶음 (UUID). 로그인할 때 새로 만들고, 갱신한 토큰은 이전 값을 물려받는다 |
+| expires_at | DATETIME | | N | | 만료 시각 = 만든 시각 + 7일★ |
+| used_at | DATETIME | | Y | | 갱신에 쓴 시각. 값이 있는 토큰이 다시 오면 재사용(탈취)으로 본다 |
+| revoked_at | DATETIME | | Y | | 폐기 시각. 로그아웃, 재사용 감지, 비밀번호 변경, 거래처 사용 중지 |
+| created_at | DATETIME | | N | CURRENT_TIMESTAMP | 만든 시각 |
+
+- 인덱스: (account_id), (family_id). 계정이나 묶음의 토큰을 한 번에 폐기할 때 쓴다.
+- 쓸 수 있는 토큰 = `used_at IS NULL AND revoked_at IS NULL AND expires_at > NOW()`.
+- 갱신(44번): 쓸 수 있는 토큰이면 `used_at`을 적고, 같은 `family_id`로 새 행을 넣는다. 한 트랜잭션에서 한다.
+- 재사용 감지: `used_at`이 이미 있는 토큰이 오면 그 `family_id`의 행에 모두 `revoked_at`을 적는다. 그 로그인은 다시 로그인해야 한다.
+- 비밀번호 변경(API 12번)과 거래처 사용 중지(API 11번): 그 `account_id`의 행에 모두 `revoked_at`을 적는다.
+- **시각은 `setting.base_date`가 아니라 서버 실제 시각(`NOW()`)이다.** 기준 날짜는 시연용 '오늘'이고, 토큰 만료는 실제 시간으로 세야 한다.
+- 만료되고 7일★ 지난 행은 지워도 된다 (정기 작업, 선택). 시연 기간에는 지우지 않아도 된다.
 - 처음에는 비어 있다. 가상 데이터 CSV는 없다.
 
 ## CSV → 테이블
