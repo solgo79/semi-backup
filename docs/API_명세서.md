@@ -1,0 +1,615 @@
+# 청과물 재고·발주 관리 API 명세서
+
+Nov 27, 2026 · @김진욱
+
+## 공통 규칙
+
+백엔드는 FastAPI, 응답은 JSON, 인증은 JWT입니다. 기준은 요구사항 정의서 v3.0(11-27 수정)과 `ERD_테이블정의서.md` v2.1이고, ★은 제안 값입니다.
+
+| 항목 | 규칙 |
+| --- | --- |
+| 기본 주소 | `/api`. 로그인 없이 쓰는 API는 `POST /api/auth/login` 하나 |
+| 계정 | admin과 user는 같은 `account` 테이블에서 `role`로 나눕니다 (ERD v2.2). user 계정은 `client_id`로 거래처와 이어집니다 |
+| URL 나누기 | user 전용은 `/api/user/...`, admin 전용은 `/api/admin/...`, 둘 다 쓰는 것은 `/api/auth/...`와 `/api/products` |
+| 인증 (REQ-43) | 헤더 `Authorization: Bearer <토큰>`. 토큰이 없거나 만료되면 401. 토큰 유효 시간 8시간★ |
+| 토큰 내용 | `sub`(account\_id), `role`(`admin` / `user`), `client_id`(user만), `exp` |
+| 역할 권한 (REQ-44) | `/api/admin` 라우터 전체에 admin 검사를 한 번 겁니다 (FastAPI `APIRouter(dependencies=[...])`). user 토큰이면 어떤 admin API도 403이고 데이터는 주지 않습니다. `/api/user`도 같은 방식으로 user만 받습니다 |
+| 화면 나누기 | 로그인 응답의 `role`로 admin 화면(`/admin/...`)과 user 화면 중 하나만 엽니다. user에게는 admin 메뉴·라우트를 만들지 않고, 주소를 직접 쳐도 user 첫 화면으로 보냅니다. admin 화면 코드는 React `lazy`로 나눠 user 브라우저가 내려받지 않게 합니다 |
+| API 문서 | FastAPI `/docs`는 모든 API를 보여 줍니다. 시연·배포 때는 끕니다 (`FastAPI(docs_url=None, redoc_url=None)`) |
+| 거래처 분리 (REQ-45) | user API는 토큰의 client\_id로만 찾습니다. 다른 거래처의 주문·PDF를 요청하면 403이 아니라 404 |
+| 사용 중지 | 거래처가 `active = 0`이면 로그인은 틀린 비밀번호와 같은 401, 이미 받은 토큰으로 부르면 403 |
+| 오늘 | 모든 API에서 '오늘'은 서버 시계가 아니라 `setting.base_date`(기준 날짜)입니다. 경락가·입고 등 오늘 뒤의 데이터는 읽지 않습니다 (DB에는 11-21까지 있음) |
+| 유효 계약 | `start_date <= 오늘 <= end_date`이고 `status = '확정'`인 그 거래처의 계약. 계약을 만들거나 확정할 때 같은 거래처의 기간이 겹치면 409 |
+| 동시 처리 | 주문 접수·출고·폐기는 트랜잭션 하나로 하고, 그 품종의 입고 건을 `SELECT ... FOR UPDATE`로 잠급니다 |
+| 같은 요청 반복 | 이미 출고·취소·확정된 것을 다시 요청하면 200과 지금 상태를 돌려주고 아무것도 바꾸지 않습니다 (버튼을 두 번 눌렀을 때) |
+| 이름 짓기 | JSON 키는 DB 컬럼 이름 그대로 snake\_case (`item_code`, `unit_price`) |
+| 값 형식 | 날짜 `YYYY-MM-DD`, 시각 `YYYY-MM-DD HH:MM:SS`, 금액 원 단위 정수, 수량 kg 정수, 비율 소수(0.25 = 25%). 예측 주문량 `pred_qty`만 소수 |
+| 반올림 | `Decimal`의 `ROUND_HALF_UP`. 파이썬 `round()`는 쓰지 않습니다 (`round(4125, -1)`이 4120이 됨) |
+| 코드 | `item_code`·`kind_code`는 글자입니다. `"00"`을 숫자 0으로 바꾸지 않습니다 |
+| 목록 | 쪽 나누기(페이지네이션)는 하지 않습니다. 기간(`from`·`to`)을 안 주면 오늘까지 최근 30일이고, 양 끝 날짜를 포함합니다 |
+
+**오류 응답**은 `{"detail": {"code": "NO_CONTRACT", "message": "확정된 계약이 없어 주문할 수 없습니다"}}` 모양입니다. 화면은 `message`를 보여 주고, 다르게 처리할 때는 `code`로 나눕니다. FastAPI 기본 422도 같은 모양으로 바꾸는 예외 처리기를 하나 두고, 칸별 메시지는 `fields`에 넣습니다. 아래 절에서 `400 "메시지"`라고 적은 곳은 그 `message`입니다.
+
+| HTTP | code | 언제 |
+| --- | --- | --- |
+| 400 | `NO_CONTRACT`, `NOT_IN_CONTRACT`, `SALES_STOPPED`, `DUPLICATE_ITEM`, `CSV_INVALID`, `BAD_DATE` | 업무 규칙에 맞지 않음 |
+| 401 | `INVALID_CREDENTIALS`, `UNAUTHORIZED` | 로그인 실패, 토큰 없음·만료 |
+| 403 | `FORBIDDEN`, `ACCOUNT_INACTIVE` | user가 admin API 호출(반대도), 사용 중지 거래처의 토큰 |
+| 404 | `NOT_FOUND` | 없거나 다른 거래처 것 |
+| 409 | `ORDER_STATE`, `CONTRACT_STATE`, `CONTRACT_OVERLAP`, `INSUFFICIENT_STOCK`, `LOGIN_ID_EXISTS` | 지금 상태에서 할 수 없음 (출고된 주문 취소, 재고가 모자란 출고 등) |
+| 422 | `VALIDATION_ERROR` | 입력 형식 오류 (수량에 글자·소수, 날짜 형식) |
+
+## API 목록
+
+API는 43개입니다 (42·43번은 박솔원 명세에서 보충). 기능 요구사항 38개가 모두 어느 API에든 들어갑니다. 권한은 공통(로그인한 누구나)·user·admin이고, 담당은 WBS를 따른 제안입니다.
+
+| # | 기능 | 메서드 | URL | 요청 값 | 응답 값 | 권한 | REQ | 담당 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 로그인 | POST | `/api/auth/login` | 아이디, 비밀번호 | 토큰, 역할, 이름 | 없음 | 01 | 소수민 |
+| 2 | 품목 조회 | GET | `/api/products` | 분류, 검색어 | 품종 목록 | 공통 | 02 | 소수민 |
+| 3 | 내 계약 품목·계약가 | GET | `/api/user/contract` | 없음 | 계약 기간, 품종별 계약가·주문 가능 수량 | user | 03 | 소수민 |
+| 4 | 주문하기 | POST | `/api/user/orders` | 품종·수량 목록 | 주문 번호, 금액, 입고 후 출고 품종 | user | 04 | 박솔원 |
+| 5 | 내 주문 목록 | GET | `/api/user/orders` | 기간, 상태 | 주문 목록 | user | 05 | 박솔원 |
+| 6 | 내 주문 상세 | GET | `/api/user/orders/{order_id}` | 없음 | 주문과 주문 줄 | user | 05, 45 | 박솔원 |
+| 7 | 주문서 PDF | GET | `/api/user/orders/{order_id}/pdf` | 없음 | PDF 파일 | user | 06, 45 | 박솔원 |
+| 8 | 주문 취소 (user) | POST | `/api/user/orders/{order_id}/cancel` | 없음 | 바뀐 상태 | user | 07 | 박솔원 |
+| 9 | 거래처 목록 | GET | `/api/admin/clients` | 사용 여부 | 거래처 목록 | admin | 08 | 소수민 |
+| 10 | 거래처 등록·계정 발급 | POST | `/api/admin/clients` | 상호, 담당자, 연락처, 주소, 아이디, 초기 비밀번호, 조정값 | 거래처, 함께 만든 계약 번호 | admin | 08, 46 | 소수민 |
+| 11 | 거래처 수정·사용 중지·수익률 조정 | PATCH | `/api/admin/clients/{client_id}` | 바꿀 칸만 | 바뀐 거래처 | admin | 08, 09 | 소수민 |
+| 12 | 거래처 비밀번호 바꾸기 | PUT | `/api/admin/clients/{client_id}/password` | 새 비밀번호 | 없음 (204) | admin | 08, 46 | 소수민 |
+| 13 | 설정 조회 | GET | `/api/admin/settings` | 없음 | 수익률, 최소 수익률, 입고 소요일, 계약 주기, 기준 날짜 | admin | 10, 38 | 소수민 |
+| 14 | 기본 설정 바꾸기 | PATCH | `/api/admin/settings` | 바꿀 값만 | 바뀐 설정 | admin | 10 | 소수민 |
+| 15 | 기준 날짜 정하기·하루 넘기기 | PUT | `/api/admin/settings/base-date` | 날짜 | 새 날짜, 새로 만든 초안·폐기 건수 | admin | 38, 14, 24 | 미정 |
+| 16 | 계약 목록 | GET | `/api/admin/contracts` | 거래처, 상태, 날짜 | 계약 목록 | admin | 12, 14 | 소수민 |
+| 17 | 계약 상세 (추천 근거 포함) | GET | `/api/admin/contracts/{contract_id}` | 없음 | 계약, 품종별 P7·P̂2·완충분·추천가·계약가 | admin | 11, 12 | 소수민 |
+| 18 | 초안 고치기 | PATCH | `/api/admin/contracts/{contract_id}/lines` | 품종별 계약가 또는 빼기 | 바뀐 줄 | admin | 12 | 소수민 |
+| 19 | 계약 확정 | POST | `/api/admin/contracts/{contract_id}/confirm` | 없음 | 확정한 계약 | admin | 12 | 소수민 |
+| 20 | 기간 중 수정·판매 중단 | POST | `/api/admin/contracts/{contract_id}/changes` | 품종, 새 계약가 또는 중단, 사유 | 추가한 줄 | admin | 13 | 소수민 |
+| 21 | 모든 계약에 품종 추가 | POST | `/api/admin/contracts/current/items` | 품종, 사유 | 거래처별 추가한 줄 | admin | 13 | 소수민 |
+| 22 | 주문 목록 (전체) | GET | `/api/admin/orders` | 기간, 거래처, 상태 | 주문 목록, 재고 부족 표시 | admin | 15, 17 | 박솔원 |
+| 23 | 주문 상세 (admin) | GET | `/api/admin/orders/{order_id}` | 없음 | 주문 줄, 모자란 품종과 가장 빠른 입고 예정일 | admin | 16, 17 | 박솔원 |
+| 24 | 출고 | POST | `/api/admin/orders/{order_id}/ship` | 없음 | 출고일, 품종별로 줄인 입고 건 | admin | 16, 23 | 박솔원 |
+| 25 | 주문 취소 (admin) | POST | `/api/admin/orders/{order_id}/cancel` | 없음 | 바뀐 상태 | admin | 07 | 박솔원 |
+| 26 | 입고 등록 (낙찰 내역 CSV) | POST | `/api/admin/lots/upload` | CSV 파일 | 저장 건수, 오류 줄 | admin | 18, 19, 20 | 소수민 |
+| 27 | 입고 건 목록 | GET | `/api/admin/lots` | 품종, 입고 기간, 남은 것만 | 입고 건 목록 | admin | 20 | 소수민 |
+| 28 | 소비기한 고치기 | PATCH | `/api/admin/lots/{lot_id}` | 소비기한 | 바뀐 입고 건 | admin | 19 | 소수민 |
+| 29 | 품종별 재고 | GET | `/api/admin/inventory` | 분류, 검색어 | 품종별 총 재고·출고 전 주문·쓸 수 있는 재고 | admin | 21 | 소수민 |
+| 30 | 소비기한별 재고 | GET | `/api/admin/inventory/{item_code}/{kind_code}` | 없음 | 소비기한 이른 순 입고 건, 남은 일수 | admin | 22 | 소수민 |
+| 31 | 판매·폐기 집계 | GET | `/api/admin/reports/sales` | 기간, 분류 | 품종별 판매량·매출·폐기량·폐기율 | admin | 25 | 소수민 |
+| 32 | 폐기 손실 금액 (선택) | GET | `/api/admin/reports/discard-loss` | 기간 | 품종별 손실 금액, 합계 | admin | 26 | 소수민 |
+| 33 | 계약 수익성 비교 (선택) | GET | `/api/admin/reports/contract-profit` | 기간 | 품종별 계약가·평균 입고가·수익률 | admin | 27 | 소수민 |
+| 34 | 과거 주문 기록 등록 | POST | `/api/admin/order-history/upload` | CSV 파일 | 저장 건수, 오류 줄 | admin | 28 | 소수민 |
+| 35 | 알림 목록 | GET | `/api/admin/alerts` | 종류 | 알림 목록 | admin | 14, 29, 30, 31 | 박솔원 |
+| 36 | 시세 이탈 알림 확인 | POST | `/api/admin/alerts/price/confirm` | 계약 번호, 품종, valid\_from | 없음 (204) | admin | 31 | 박솔원 |
+| 37 | 판매량 예측 | GET | `/api/admin/forecasts/sales` | 거래처, 품종 | 날짜별 예측 주문량, 예측 불가 거래처 | admin | 32, 34 | 박솔원 |
+| 38 | 도매가 예측 | GET | `/api/admin/forecasts/prices` | 분류, 품종 | 2주차 예측, 오늘 가격 대비 등락률 | admin | 33 | 박솔원 |
+| 39 | 발주량 추천 | GET | `/api/admin/recommendations` | 분류 | 품종별 추천 발주량과 근거 | admin | 35, 36 | 박솔원 |
+| 40 | 대시보드 | GET | `/api/admin/dashboard` | 기간, 단위(주·월) | 품종·분류별 판매량, 거래처별 매출 | admin | 37 | 소수민 |
+| 41 | 내 계정 정보 | GET | `/api/auth/me` | 없음 | 역할, 이름, 거래처 번호 | 공통 | 01 | 소수민 |
+
+- 자동으로 도는 일(계약 초안 REQ-14, 폐기 처리 REQ-24)은 따로 API가 없습니다. 기준 날짜를 바꿀 때(15번) 함께 돈니다.
+- 선입선출 차감(REQ-23)은 출고(24번) 안에서 합니다.
+- 추천가 계산(REQ-11)은 초안을 만들 때 하고, 결과는 17번으로 봅니다.
+
+박솔원 명세에서 보충한 API:
+
+| # | 기능 | 메서드 | URL | 요청 값 | 응답 값 | 권한 | REQ | 담당 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 42 | 경락가 이력 | GET | `/api/admin/products/{item_code}/{kind_code}/prices` | 기간 | 날짜별 경락가, 오늘 기준 P7·최근 3일 평균 | admin | 11, 31 | 소수민 |
+| 43 | 계약 추가 후보 | GET | `/api/admin/contracts/{contract_id}/candidates` | 없음 | 판매 가능한데 계약에 없는 품종과 오늘 기준 추천가 | admin | 12, 13 | 소수민 |
+
+## 인증·계정·거래처
+
+### 1. 로그인 `POST /api/auth/login`
+
+하나의 주소로 admin과 user가 모두 로그인합니다. 서버는 `account`에서 `login_id`로 찾고, 비밀번호와 역할을 확인합니다.
+
+```json
+// 요청
+{ "login_id": "client_a", "password": "pass1234" }
+
+// 응답 200
+{ "access_token": "eyJhbGciOi...", "token_type": "bearer", "expires_in": 28800,
+  "account": { "account_id": "US-001", "role": "user", "name": "담당자A",
+               "client_id": "CL-001", "client_name": "거래처A" } }
+```
+
+- admin이면 `role`은 `admin`이고 `client_id`·`client_name`은 `null`입니다.
+- 아이디·비밀번호가 틀리거나 사용 중지 거래처면 모두 401 `INVALID_CREDENTIALS` `"아이디 또는 비밀번호가 맞지 않습니다"`. 어느 쪽이 틀렸는지, 계정이 멈춘 건지는 알려 주지 않습니다.
+- 화면은 `role`을 보고 admin 화면이나 user 화면 하나만 엽니다. 새로고침 뒤에는 41번으로 다시 확인합니다.
+- 41번 `GET /api/auth/me` 응답은 위 `account`에 `base_date`를 더한 것입니다. user 화면도 '오늘'을 이 값으로 보여 줍니다 (설정 API는 admin 전용).
+- 사용 중지된 거래처가 이미 받은 토큰도 막습니다. user API는 부를 때마다 `client.active`를 확인해 403 `ACCOUNT_INACTIVE`를 돌려줍니다.
+
+### 2. 품목 조회 `GET /api/products?category=서류&q=고구마`
+
+```json
+[ { "item_code": "151", "kind_code": "00", "item_name": "고구마", "kind_name": "밤",
+    "category": "서류", "unit": "kg", "shelf_days": 21 } ]
+```
+
+두 값 모두 없으면 135품종 전체입니다. `q`는 품목명·품종명에서 찾습니다.
+
+### 10. 거래처 등록·계정 발급 `POST /api/admin/clients`
+
+```json
+// 요청
+{ "name": "거래처C", "manager": "담당자C", "phone": "010-0000-0003",
+  "address": "경기도 OO시", "login_id": "client_c", "password": "init1234",
+  "margin_adj": 0.00 }
+
+// 응답 201
+{ "client_id": "CL-003", "name": "거래처C", "login_id": "client_c",
+  "margin_adj": 0.00, "active": 1, "created_date": "2026-10-27",
+  "contract_id": "CT-20261027-CL003" }
+```
+
+- `client`와 `account`(role = user, `client_id` = 새 거래처) 행을 한 트랜잭션으로 만듭니다. 계정의 `name`은 담당자 이름입니다.
+- 비밀번호는 bcrypt 해시로만 저장하고, 어떤 응답에도 넣지 않습니다 (REQ-46).
+- `login_id`가 이미 있으면 409 `LOGIN_ID_EXISTS`. admin·user가 한 테이블이라 UNIQUE 하나로 막힙니다.
+- `created_date`는 기준 날짜입니다.
+- 등록과 함께 등록일부터 지금 계약 기간 끝까지의 계약을 `초안`으로 만듭니다 (REQ-08). admin이 확정해야 그 거래처가 주문할 수 있습니다.
+
+### 11. 거래처 수정 `PATCH /api/admin/clients/{client_id}`
+
+바꿀 칸만 보냅니다. 바꿀 수 있는 칸은 `name`, `manager`, `phone`, `address`, `margin_adj`, `active`입니다.
+
+```json
+{ "margin_adj": 0.05 }
+```
+
+- `margin_adj`를 바꾸면 다음에 만드는 계약의 추천가부터 반영합니다. 이미 확정한 계약과 지금 초안은 바꾸지 않습니다 (REQ-09).
+- `active: 0`으로 바꾸면 그 거래처는 로그인·주문이 막히고 다음 초안에서 빠집니다. 거래처는 지우지 않습니다.
+- 아이디(`login_id`)는 바꿀 수 없습니다. 비밀번호는 12번으로 따로 바꿉니다.
+
+### 15. 기준 날짜 `PUT /api/admin/settings/base-date`
+
+```json
+// 요청: 하루 넘기기는 화면이 지금 날짜 + 1을 보냅니다
+{ "base_date": "2026-10-31" }
+
+// 응답 200
+{ "base_date": "2026-10-31", "drafts_created": 0,
+  "lots_discarded": 4, "discarded_qty": 210 }
+```
+
+날짜를 바꾸면 서버가 그 자리에서 두 가지를 돌립니다. 알림·예측·추천은 조회할 때 새 날짜로 계산하므로 따로 할 일이 없습니다.
+
+1. 폐기 처리 (REQ-24): 소비기한이 새 날짜 전인데 남은 양이 있는 입고 건을 폐기합니다. `discarded_date`는 새 기준 날짜입니다.
+2. 계약 초안 (REQ-14): 다음 계약 시작이 3일★ 안으로 들어오면 사용 중인 거래처마다 초안을 만듭니다. 이미 있으면 다시 만들지 않습니다.
+
+날짜는 앞으로만 갈 수 있습니다. 뒤로 돌리면 출고·폐기를 되돌려야 해서 400을 돌려줍니다. 시연을 처음부터 다시 하려면 DB를 다시 적재합니다.
+
+## 가격 계약
+
+계약은 초안일 때만 줄을 고치거나 지울 수 있고, 확정 뒤에는 새 줄을 더하기만 합니다. 확정 계약의 기록은 지우지 않습니다 (ERD v2.1).
+
+### 3. 내 계약 품목·계약가 `GET /api/user/contract`
+
+```json
+{ "contract_id": "CT-20261019-CL001", "start_date": "2026-10-19", "end_date": "2026-11-01",
+  "items": [
+    { "item_code": "151", "kind_code": "00", "item_name": "고구마", "kind_name": "밤",
+      "category": "서류", "unit_price": 4120, "orderable_qty": 660 },
+    { "item_code": "152", "kind_code": "01", "item_name": "감자", "kind_name": "수미(노지)",
+      "category": "서류", "unit_price": 2350, "orderable_qty": 1140 } ] }
+```
+
+- `items`는 오늘 유효한 줄만입니다. 품종마다 `valid_from <= 오늘`인 줄 중 가장 늦은 줄이고, 그 줄이 `is_active = 0`이면 빠집니다.
+- `orderable_qty` = 소비기한 안의 재고 − 출고 전 주문 (모든 거래처 합계). 0이면 화면에 '입고 후 출고'로 표시합니다. 재고 상세는 주지 않습니다.
+- 유효 계약이 없으면 `contract_id`가 `null`이고 `items`는 빈 목록입니다. 화면은 "확정된 계약이 없어 주문할 수 없습니다"를 보여 줍니다.
+
+### 17. 계약 상세 `GET /api/admin/contracts/{contract_id}`
+
+```json
+{ "contract_id": "CT-20261102-CL001", "client_id": "CL-001", "client_name": "거래처A",
+  "start_date": "2026-11-02", "end_date": "2026-11-15", "status": "초안",
+  "confirmed_by": null, "confirmed_at": null, "margin": 0.28,
+  "lines": [
+    { "item_code": "151", "kind_code": "00", "item_name": "고구마", "kind_name": "밤",
+      "valid_from": "2026-11-02", "recent_price": 3000, "pred_price": 3100,
+      "buffer_rate": 0.05, "base_cost": 3050, "suggested_price": 4000, "unit_price": 4000,
+      "volatile": 0, "is_active": 1, "reason": null, "changed_by": null, "current": true } ] }
+```
+
+- `lines`에는 수정 기록까지 모든 줄이 들어 있습니다. 품종·`valid_from` 순서이고, 오늘 적용되는 줄이 `current: true`입니다.
+- `margin` = 기본 수익률 + 그 거래처 조정값입니다. 추천 근거로 화면에 보여 줍니다.
+- `pred_price`가 `null`이면 모델을 쓰지 않은 품종입니다. `volatile: 1`이면 화면에 '변동 큼'을 표시합니다.
+- 추천가 식은 `ROUND(MAX((P7 + P̂2 × (1 + b)) ÷ 2 × (1 + m), MAX(P7, P̂2) × (1 + min_margin)), -1)`입니다. 서버는 초안을 만들 때 한 번 계산해 저장합니다.
+
+### 18. 초안 고치기 `PATCH /api/admin/contracts/{contract_id}/lines`
+
+```json
+{ "lines": [
+    { "item_code": "151", "kind_code": "00", "unit_price": 3950 },
+    { "item_code": "152", "kind_code": "01", "remove": true } ] }
+```
+
+- 초안에만 쓸 수 있습니다. 확정된 계약이면 409입니다.
+- `remove: true`인 줄은 지웁니다. 초안은 아직 주문에 쓰이지 않아 기록을 남길 필요가 없습니다.
+- `unit_price`는 0보다 커야 합니다. 추천가보다 낮아도 막지 않습니다. admin이 정하는 값이기 때문입니다.
+
+### 19. 계약 확정 `POST /api/admin/contracts/{contract_id}/confirm`
+
+- `status`를 `확정`으로 바꾸고 `confirmed_by`(토큰의 admin\_id)·`confirmed_at`을 채웁니다.
+- 이미 확정한 계약이면 200과 지금 상태를 돌려주고 확정 정보는 바꾸지 않습니다. 줄이 하나도 없거나 거래처가 사용 중지면 400입니다.
+- 응답은 17번과 같은 형식입니다.
+
+### 20. 기간 중 수정·판매 중단 `POST /api/admin/contracts/{contract_id}/changes`
+
+```json
+// 가격 바꾸기
+{ "item_code": "151", "kind_code": "00", "unit_price": 4400, "reason": "시세 상승 반영" }
+// 판매 중단
+{ "item_code": "152", "kind_code": "01", "is_active": 0, "reason": "출하 종료" }
+```
+
+- 확정 계약에만 쓸 수 있고, 오늘이 계약 기간 안이어야 합니다. 아니면 409입니다.
+- `valid_from = 오늘`인 새 줄을 더합니다. 다른 칸(`recent_price`\~`suggested_price`, `volatile`)은 직전 줄에서 복사하고, `changed_by`는 토큰의 admin\_id입니다.
+- 판매 중단 줄도 `unit_price`는 직전 값을 복사합니다 (NOT NULL, CHECK 때문).
+- 같은 품종에 오늘 날짜 줄이 이미 있으면 그 줄을 고칩니다 (PK가 같아서).
+- 계약에 없는 품종이면 추가합니다. 이때는 서버가 오늘 기준으로 추천가를 계산하고, `unit_price`를 비우면 추천가를 씁니다.
+- `reason`은 필수입니다. 이미 접수된 주문은 접수 때 가격 그대로입니다.
+
+### 21. 모든 계약에 품종 추가 `POST /api/admin/contracts/current/items`
+
+```json
+// 요청
+{ "item_code": "411", "kind_code": "05", "reason": "출하 시작" }
+
+// 응답 201
+{ "added": [ { "contract_id": "CT-20261019-CL001", "unit_price": 5390 },
+             { "contract_id": "CT-20261019-CL002", "unit_price": 5180 } ],
+  "skipped": [] }
+```
+
+- 오늘 유효한 확정 계약 전부(사용 중인 거래처)에 20번의 '품종 추가'를 한 번에 합니다. 계약가는 거래처별 추천가입니다.
+- 이미 그 품종이 있는 계약은 건너뛰고 `skipped`에 넣습니다.
+
+### 42. 경락가 이력 `GET /api/admin/products/{item_code}/{kind_code}/prices?from=2026-10-01&to=2026-10-30`
+
+```json
+{ "item_code": "151", "kind_code": "00", "market": "가락도매",
+  "p7": 3230, "p3": 3000,
+  "prices": [ { "price_date": "2026-10-29", "price": 3000 },
+              { "price_date": "2026-10-30", "price": 3000 } ] }
+```
+
+- 계약 화면에서 추천가 근거(P7)와 시세 이탈 근거(최근 3일 평균)를 그래프로 보여 줄 때 씁니다.
+- `to`는 오늘보다 늦게 줄 수 없습니다. 늦으면 오늘로 자릅니다.
+- `p7`은 7일 안에 가격이 없으면 가장 최근 경락가, `p3`는 3일 안에 없으면 `null`입니다.
+
+### 43. 계약 추가 후보 `GET /api/admin/contracts/{contract_id}/candidates`
+
+```json
+[ { "item_code": "411", "kind_code": "05", "item_name": "사과", "kind_name": "부사",
+    "recent_price": 4000, "pred_price": 4100, "buffer_rate": 0.08,
+    "suggested_price": 5390, "volatile": 0 } ]
+```
+
+- 오늘 판매 가능한 품종(소비기한 안 재고가 있거나 최근 7일 안에 경락가가 있음. 7일 넘게 가격이 없고 재고도 없는 품종은 빠짐, ERD v2.3) 중 이 계약에 판매 중인 줄이 없는 품종입니다.
+- 추천가는 이 계약 거래처의 수익률로 계산합니다. 고른 품종은 20번(한 계약)이나 21번(모든 계약)으로 추가합니다.
+- 경락가가 한 번도 없는 품종은 추천가를 만들 수 없어 넣지 않습니다.
+
+## 주문·출고
+
+주문은 접수 때 계약가를 복사해 금액을 고정하고, 재고는 출고할 때만 줄입니다. '소비기한 안'은 `expire_date >= 오늘`입니다.
+
+### 4. 주문하기 `POST /api/user/orders`
+
+```json
+// 요청
+{ "lines": [ { "item_code": "151", "kind_code": "00", "qty": 120 },
+             { "item_code": "152", "kind_code": "01", "qty": 80 } ] }
+
+// 응답 201
+{ "order_id": "ORD-20261030-0001", "contract_id": "CT-20261019-CL001",
+  "order_date": "2026-10-30", "status": "접수", "total_amount": 682400,
+  "lines": [
+    { "line_no": 1, "item_code": "151", "kind_code": "00", "item_name": "고구마", "kind_name": "밤",
+      "qty": 120, "unit_price": 4120, "amount": 494400, "after_stock": false },
+    { "line_no": 2, "item_code": "152", "kind_code": "01", "item_name": "감자", "kind_name": "수미(노지)",
+      "qty": 80, "unit_price": 2350, "amount": 188000, "after_stock": false } ] }
+```
+
+서버가 확인하는 순서입니다. 하나라도 걸리면 주문은 만들지 않습니다.
+
+1. 오늘 유효한 확정 계약이 없으면 400 `"확정된 계약이 없어 주문할 수 없습니다"`.
+2. 품종이 계약에 없거나 오늘 줄이 `is_active = 0`이면 400. 메시지에 품종명을 넣습니다.
+3. `qty`는 1 이상 정수. 같은 품종이 두 번 있으면 400.
+
+- `unit_price`는 그 품종의 오늘 계약가, `contract_id`는 그 계약입니다. 주문일은 기준 날짜입니다.
+- 주문 가능 수량보다 많아도 접수합니다. 그 줄은 `after_stock: true`이고, 화면은 '입고 후 출고'라고 알립니다.
+- 주문 번호는 `ORD-주문일-그날 순번 4자리`입니다.
+
+### 5·6. 내 주문 목록·상세
+
+`GET /api/user/orders?from=2026-10-01&to=2026-10-30&status=접수`
+
+```json
+[ { "order_id": "ORD-20261030-0001", "order_date": "2026-10-30", "status": "출고",
+    "shipped_date": "2026-10-30", "total_amount": 682400, "line_count": 2 } ]
+```
+
+- 값을 비우면 걸러내지 않습니다. 주문일 늦은 순입니다.
+- 상세 `GET /api/user/orders/{order_id}`는 4번 응답과 같은 형식에 `shipped_date`를 더합니다. `after_stock`은 빼고 보냅니다.
+- 다른 거래처의 주문 번호면 404입니다 (REQ-45).
+
+### 7. 주문서 PDF `GET /api/user/orders/{order_id}/pdf`
+
+- 응답은 `application/pdf`, 파일 이름은 `주문번호.pdf`입니다.
+- 담는 것: 주문 번호, 거래처명, 주문일, 품종·수량(kg)·계약가·금액, 총금액, 상태.
+- 취소된 주문은 409, 다른 거래처 주문은 404입니다.
+
+### 8·25. 주문 취소
+
+- user는 `/api/user/orders/{order_id}/cancel`, admin은 `/api/admin/orders/{order_id}/cancel`을 씁니다. 하는 일은 같습니다.
+- `접수`일 때만 취소됩니다. 출고된 주문은 409, 이미 취소된 주문은 200(그대로)입니다.
+- 응답: `{ "order_id": "ORD-20261030-0002", "status": "취소" }`
+
+### 22·23. 전체 주문 목록·상세 (admin)
+
+`GET /api/admin/orders?from=&to=&client_id=CL-001&status=접수`
+
+- 5번 목록 형식에 `client_id`, `client_name`, `short`를 더합니다.
+- `short: true`는 접수 주문 중 어느 줄의 수량이 그 품종의 소비기한 안 재고보다 많다는 뜻입니다 (REQ-17).
+
+`GET /api/admin/orders/{order_id}`은 줄마다 재고를 붙여 줍니다.
+
+```json
+{ "order_id": "ORD-20261030-0002", "client_id": "CL-001", "client_name": "거래처A",
+  "order_date": "2026-10-30", "status": "접수", "total_amount": 470000,
+  "lines": [
+    { "line_no": 1, "item_code": "152", "kind_code": "01", "item_name": "감자", "kind_name": "수미(노지)",
+      "qty": 200, "unit_price": 2350, "amount": 470000,
+      "stock_qty": 120, "short": true, "earliest_in_date": "2026-10-31" } ] }
+```
+
+- `earliest_in_date` = 오늘 + 입고 소요일. 모자라는 줄에만 넣습니다. admin은 이 날짜로 거래처에 따로 연락합니다.
+
+### 24. 출고 `POST /api/admin/orders/{order_id}/ship`
+
+```json
+{ "order_id": "ORD-20261030-0001", "status": "출고", "shipped_date": "2026-10-30",
+  "picked": [ { "item_code": "151", "kind_code": "00", "lot_id": "LOT-20261030-000001", "qty": 120 },
+              { "item_code": "152", "kind_code": "01", "lot_id": "LOT-20261030-000002", "qty": 80 } ] }
+```
+
+- `접수`일 때만 됩니다. 취소된 주문은 409, 이미 출고된 주문은 200(재고를 다시 줄이지 않음)입니다. 계약 마지막 날 접수한 주문은 다음 날에도 접수 때 가격으로 출고합니다.
+- 한 줄이라도 소비기한 안 재고가 모자라면 409이고, 아무것도 바꾸지 않습니다. 나눠 출고하지 않습니다.
+- 선입선출 (REQ-23): 품종마다 소비기한이 가장 이른 입고 건부터 `current_qty`를 줄입니다. `picked`는 줄인 내역입니다.
+- 같은 트랜잭션에서 오늘 `daily_sales`의 `sold_qty`·`sales_amount`를 더하고 `end_stock_qty`를 줄입니다.
+
+## 입고·재고·집계
+
+재고는 입고 건(`inventory_lot`)의 합입니다. '재고'는 `in_date <= 오늘`이고 소비기한 안인 입고 건의 `current_qty` 합계입니다.
+
+### 26. 입고 등록 `POST /api/admin/lots/upload`
+
+`multipart/form-data`로 `file`(CSV, UTF-8) 하나를 보냅니다.
+
+```csv
+item_code,kind_code,auction_date,in_qty,in_price
+151,00,2026-10-29,900,3000
+152,01,2026-10-29,1300,1800
+```
+
+```json
+// 응답 201
+{ "saved": 2, "lot_ids": ["LOT-20261030-000001", "LOT-20261030-000002"] }
+
+// 응답 400: 한 줄이라도 틀리면 파일 전체를 저장하지 않음
+{ "detail": "CSV에 오류가 있습니다",
+  "errors": [ { "row": 3, "message": "없는 품종 코드 (999/00)" } ] }
+```
+
+- 서버가 채우는 값 (REQ-19):
+  - `in_date` = `auction_date` + 입고 소요일
+  - `expire_date` = `in_date` + 품종의 `shelf_days`
+  - `total_amount` = `in_qty` × `in_price`
+  - `current_qty` = `in_qty`
+- 같은 품종도 줄마다 입고 건을 따로 만듭니다 (REQ-20).
+- 검사: 품종이 `product`에 있음, `in_qty`·`in_price`는 1 이상 정수, 날짜 형식, 경매일은 오늘 이전. 나중에 입고 소요일·소비기한 일수를 바꿔도 이미 저장한 입고 건 날짜는 바꾸지 않습니다.
+- 입고일이 오늘 뒤인 건은 저장만 하고, 그날이 오면 재고에 들어갑니다.
+
+### 27·28. 입고 건 목록·소비기한 고치기
+
+`GET /api/admin/lots?item_code=151&kind_code=00&from=2026-10-01&to=2026-10-30&remaining=true`
+
+```json
+[ { "lot_id": "LOT-20261030-000001", "item_code": "151", "kind_code": "00",
+    "item_name": "고구마", "kind_name": "밤", "auction_date": "2026-10-29",
+    "in_date": "2026-10-30", "expire_date": "2026-11-20", "in_qty": 900, "in_price": 3000,
+    "current_qty": 780, "discarded_qty": 0, "discarded_date": null } ]
+```
+
+- `from`·`to`는 입고일 기준이고, `remaining=true`면 `current_qty > 0`인 건만입니다.
+- `PATCH /api/admin/lots/{lot_id}`은 `{ "expire_date": "2026-11-18" }`만 받습니다. `in_date`보다 앞이거나 이미 폐기한 건이면 400입니다.
+
+### 29. 품종별 재고 `GET /api/admin/inventory?category=서류&q=고구마`
+
+```json
+[ { "item_code": "151", "kind_code": "00", "item_name": "고구마", "kind_name": "밤",
+    "category": "서류", "stock_qty": 780, "pending_qty": 120, "available_qty": 660,
+    "lot_count": 1, "nearest_expire": "2026-11-20" } ]
+```
+
+- `pending_qty` = 출고 전(`접수`) 주문 수량 합계, `available_qty` = `stock_qty` − `pending_qty`. 0보다 작으면 0으로 보냅니다.
+- 재고가 없는 품종도 0으로 넣습니다.
+
+### 30. 소비기한별 재고 `GET /api/admin/inventory/{item_code}/{kind_code}`
+
+```json
+[ { "lot_id": "LOT-20261030-000001", "in_date": "2026-10-30", "expire_date": "2026-11-20",
+    "days_left": 20, "current_qty": 780, "in_price": 3000 } ]
+```
+
+소비기한 안이고 남은 양이 있는 건만, 소비기한 이른 순입니다. `days_left` = `expire_date` − 오늘.
+
+### 31\~33. 집계
+
+세 API 모두 `from`·`to`(필수)와 `category`(선택)를 받고, 품종별 행과 `total`을 돌려줍니다.
+
+| API | 품종별 값 | 계산 |
+| --- | --- | --- |
+| 31 판매·폐기 | `sold_qty`, `sales_amount`, `discarded_qty`, `in_qty`, `discard_rate` | 판매·폐기는 `daily_sales` 합계, 입고량은 기간 안 입고일의 `in_qty` 합계. 폐기율 = 폐기량 ÷ 입고량 |
+| 32 폐기 손실 (선택) | `discarded_qty`, `loss_amount` | `discarded_date`가 기간 안인 입고 건의 `discarded_qty × in_price` 합계 |
+| 33 계약 수익성 (선택) | `avg_contract_price`, `avg_in_price`, `margin_rate` | 평균 계약가 = 출고 금액 ÷ 출고량, 평균 입고가 = 입고 금액 ÷ 입고량, 수익률 = (계약가 − 입고가) ÷ 입고가. `client_id`로 거래처만 볼 수 있음 |
+
+입고량이나 출고량이 0이면 비율은 `null`입니다.
+
+### 34. 과거 주문 기록 등록 `POST /api/admin/order-history/upload`
+
+```csv
+client_id,order_date,item_code,kind_code,qty,unit_price
+CL-001,2024-03-04,151,00,110,3900
+```
+
+- 같은 거래처·주문일의 줄을 주문 하나로 묶고, `출고` 상태(`shipped_date` = 주문일)로 저장합니다.
+- 재고(입고 건)와 `daily_sales`는 바꾸지 않습니다 (REQ-28).
+- 그 날짜에 그 거래처의 확정 계약이 있어야 합니다. `contract_id`가 NOT NULL이기 때문입니다 (맨 아래 '정해야 할 것' 3).
+- 오류 처리는 26번과 같습니다.
+
+## 알림·예측·추천·대시보드
+
+예측값은 머신러닝 담당이 미리 계산해 `sales_forecast`·`price_forecast`에 넣어 둡니다 (REQ-40). API는 읽기만 하고, 알림·추천은 조회할 때 오늘 기준으로 계산합니다.
+
+- 오늘 `base_date`의 예측이 없으면 오늘 전 가장 늦은 `base_date`의 값을 씁니다. 응답의 `base_date`로 어느 날 예측인지 알려 줍니다. 예측이 하나도 없으면 base\_date는 null, 목록은 비워서 주고 0으로 채우지 않습니다.
+
+### 35. 알림 목록 `GET /api/admin/alerts?type=price`
+
+`type`을 비우면 네 종류를 모두 돌려줍니다.
+
+| type | 언제 뜨나 | 주는 값 | REQ |
+| --- | --- | --- | --- |
+| `expiry` | 소비기한까지 0\~2일★ 남고 남은 양이 있는 입고 건 | `lot_id`, 품종, `expire_date`, `days_left`, `current_qty` | 29 |
+| `stock` | 쓸 수 있는 재고 < 앞으로 입고 소요일 동안의 예측 판매량 합 | 품종, `available_qty`, `need_qty` | 30 |
+| `price` | 유효 계약 줄에서 최근 3일 평균 경락가 × (1 + 최소 수익률) > 계약가, 아직 확인 안 함 | 계약 번호, 거래처명, 품종, `valid_from`, `unit_price`, `recent3_price`, `margin_now` | 31 |
+| `contract` | 확정하지 않은 초안 계약 | 계약 번호, 거래처명, `start_date` | 14 |
+
+```json
+[ { "type": "price", "contract_id": "CT-20261019-CL002", "client_name": "거래처B",
+    "item_code": "151", "kind_code": "00", "item_name": "고구마", "kind_name": "밤",
+    "valid_from": "2026-10-19", "unit_price": 3800, "recent3_price": 3600, "margin_now": 0.0556 } ]
+```
+
+- `margin_now` = 계약가 ÷ 최근 3일 평균 − 1입니다. 예시는 지금 시세로 사면 수익률이 5.6%라는 뜻입니다.
+- 최근 3일 평균은 오늘까지 3일(달력) 안에 있는 경락가 평균입니다. 그 안에 가격이 없으면 알림을 띄우지 않습니다.
+- `stock`의 예측 판매량은 예측 가능한 거래처만 합합니다.
+
+### 36. 시세 이탈 알림 확인 `POST /api/admin/alerts/price/confirm`
+
+```json
+{ "contract_id": "CT-20261019-CL002", "item_code": "151", "kind_code": "00", "valid_from": "2026-10-19" }
+```
+
+- 확인한 계약 줄은 다시 띄우지 않습니다. admin이 가격을 고치면 `valid_from`이 다른 새 줄이 생기므로, 그 줄은 다시 알림 대상이 됩니다.
+- 확인 기록은 ERD v2.3의 price\_alert\_check에 넣습니다. 같은 줄을 다시 확인해도 200이고 바꾸지 않습니다. admin이 계약가를 바꾸면 새 줄이 생겨서, 새 가격도 위험하면 알림이 다시 뜹니다.
+- 응답 204. 같은 줄을 다시 확인해도 오류를 내지 않습니다.
+
+### 37. 판매량 예측 `GET /api/admin/forecasts/sales?client_id=CL-001&item_code=151&kind_code=00`
+
+```json
+{ "base_date": "2026-10-30",
+  "unpredictable_clients": [ { "client_id": "CL-003", "name": "거래처C", "record_days": 4 } ],
+  "rows": [ { "client_id": "CL-001", "item_code": "151", "kind_code": "00",
+              "target_date": "2026-10-31", "pred_qty": 118.5 } ] }
+```
+
+- 값을 비우면 모든 거래처·품종입니다. `group=item`이면 거래처를 합쳐 품종·날짜별 합계를 돌려줍니다 (REQ-32).
+- 예측 불가 (REQ-34): 첫 출고 주문일부터 어제까지가 28일★보다 짧은 거래처입니다. `rows`에는 넣지 않습니다.
+
+### 38. 도매가 예측 `GET /api/admin/forecasts/prices?category=서류`
+
+```json
+{ "base_date": "2026-10-30",
+  "rows": [ { "item_code": "151", "kind_code": "00", "item_name": "고구마", "kind_name": "밤",
+              "today_price": 3000, "pred_price": 3100, "change_rate": 0.0333,
+              "use_model": 1, "volatile": 0 } ] }
+```
+
+- `today_price`는 오늘 또는 그 전 가장 최근 경락가, `change_rate` = `pred_price` ÷ `today_price` − 1입니다 (REQ-33).
+
+### 39. 발주량 추천 `GET /api/admin/recommendations?category=서류`
+
+```json
+{ "base_date": "2026-10-30", "lead_days": 1, "cover_days": 1,
+  "excluded_clients": [ "CL-003" ],
+  "rows": [ { "item_code": "152", "kind_code": "01", "item_name": "감자", "kind_name": "수미(노지)",
+              "pred_qty": 260, "available_qty": 140, "safety_qty": 0, "recommend_qty": 120 } ] }
+```
+
+- `recommend_qty` = 앞으로 (입고 소요일 + `cover_days`)일 예측 판매량 합 − 쓸 수 있는 재고 + 안전 재고. 0보다 작으면 0입니다 (REQ-35).
+- 쓸 수 있는 재고에서는 그 기간 안에 소비기한이 끝나는 입고 건을 뺍니다.
+- `pred_qty`, `available_qty`, `lead_days`, `excluded_clients`가 추천 근거입니다 (REQ-36, 선택). 화면에서 숨기거나 보여 주기만 하면 됩니다.
+- `cover_days`(다음 구매까지 일수) 1일★과 안전 재고 0★은 제안입니다 ('정해야 할 것' 4).
+
+### 40. 대시보드 `GET /api/admin/dashboard?from=2026-08-01&to=2026-10-30&unit=week&group=category`
+
+```json
+{ "sales": [ { "period": "2026-10-26", "key": "서류", "sold_qty": 1840, "sales_amount": 6210000 } ],
+  "clients": [ { "client_id": "CL-001", "name": "거래처A", "sales_amount": 48200000 } ] }
+```
+
+- `unit`은 `week` 또는 `month`입니다. `period`는 그 주의 월요일 또는 그 달의 1일입니다.
+- `group`은 `category`(분류) 또는 `item`(품종)입니다. `item`이면 `key`가 `"151-00"` 형식이고 품종명을 함께 줍니다.
+- `clients`는 같은 기간 출고 주문 금액 합계입니다 (REQ-37).
+
+## API가 아닌 정기 작업
+
+화면에서 부르지 않고, 서버와 따로 예약 실행합니다. 공공 API가 느리거나 죽어도 주문 화면에는 영향이 없습니다.
+
+| 작업 | 주기 | 하는 일 | 담당 |
+| --- | --- | --- | --- |
+| 경락가 수집 (REQ-47) | 매일 | `데이터/수집/가격_갱신.py`. 마지막 날의 7일 전\~오늘을 다시 받아 `auction_price`에 덮어씁니다. 원본은 파일로 보관하고 결과는 로그에 남깁니다 | 이원효★ (제안) |
+| 예측 넣기 (REQ-40) | 매일, 수집 뒤 | 판매량·도매가 예측을 그날 기준으로 계산해 `sales_forecast`·`price_forecast`에 넣습니다. 알림은 저장하지 않고 조회할 때 계산합니다 | 고대윤 |
+| 도매가 모델 재학습 | 6개월마다 | 다시 학습하고 품종별 `buffer_rate`·`use_model`·`volatile`을 다시 계산합니다. `model_version`이 바뀝니다 | 고대윤 |
+
+시연은 기준 날짜(10-30) 뒤의 데이터를 읽지 않으므로, 수집이 매일 돌아도 시연 결과는 바뀌지 않습니다. 실제 운영에서는 기준 날짜를 실제 오늘로 둡니다.
+
+## 정해야 할 것
+
+API를 정하다 보니 ERD에 없는 것 1개와 정하지 않은 규칙 7개가 나왔습니다. 1번은 정했고(11-27, ERD v2.3), 2번은 개발 전에 정해야 합니다. 나머지는 제안대로 가되 담당자가 확인합니다. 개발 DB는 각자 PC의 MySQL 8에 같은 스키마를 만들기로 정했습니다. 계정 테이블은 하나로 합치기로 정해서(ERD v2.2) 아이디 겹침 문제는 없어졌습니다.
+
+| # | 정할 것 | 제안 | 확인할 사람 |
+| --- | --- | --- | --- |
+| 1 | 시세 이탈 알림을 "한 번만" 띄우려면 확인 기록을 두어야 하는데, ERD에 테이블이 없음 (36번) | 정함(11-27): ERD v2.3에 `price_alert_check` 추가: PK이자 FK `(contract_id, item_code, kind_code, valid_from)` → `price_contract_line`, `checked_by`(FK → account, ON DELETE SET NULL), `checked_at` | 이원효, 박솔원 |
+| 2 | 기준 날짜 API(15번) 담당 | 소수민. 날짜를 넘길 때 도는 폐기 처리와 계약 초안이 둘 다 소수민 파트입니다 | 팀 |
+| 3 | 과거 주문 기록(34번)은 `contract_id`가 꼭 있어야 함. 플랫폼 전 기록에는 계약이 없음 | 가상 데이터는 `contract_start`부터 과거 계약을 만들어 MySQL에 직접 적재합니다. API는 확정 계약이 있는 날짜만 받고, 없으면 그 줄을 오류로 돌려줍니다 | 이원효, 소수민 |
+| 4 | 발주량 추천의 다음 구매까지 일수(T)와 안전 재고 | T = 1일★(경매는 매일), 안전 재고 = 0★. 박솔원 명세도 같은 값(입고 소요일 + 1일, 0) | 고대윤 |
+| 5 | 예측값을 기준 날짜마다 미리 넣어 둘 범위 | 시연에서 날짜를 넘기므로 2026-10-30\~11-21 매일의 판매량·도매가 예측을 넣습니다. 없는 날은 직전 값을 씁니다 | 고대윤 |
+| 6 | `daily_sales` 행을 언제 만드나 (ERD 팀 확인 "빈 날 행"과 같은 문제) | 출고·폐기·입고가 있는 날, 그 품종 행만 만들거나 고칩니다. `end_stock_qty`는 더하고 빼지 않고 그날 남은 양 합계로 다시 계산합니다 (박솔원 명세 방식) | 소수민 |
+| 7 | 예측 불가의 "기록 28일★"을 무엇으로 셈지 | 첫 출고 주문일부터 어제까지의 일수. 주문이 있는 날 수로 세면 가끔 주문하는 거래처가 계속 빠집니다 | 고대윤 |
+| 8 | 토큰 유효 시간, user 본인의 비밀번호 바꾸기 | 8시간★ (박솔원 명세는 1시간). 비밀번호는 요구사항대로 admin만 바꿉니다 (REQ-08). 리프레시 토큰은 만들지 않습니다 | 소수민, 김진욱 |
+
+다음 단계: 화면 설계서와 맞춰 보고, 백엔드는 FastAPI `/docs` 자동 문서가 이 표와 같은지 확인합니다 (산출물 가이드 작성 팁).
+
+## 박솔원 명세와 맞춘 결과
+
+`API_명세서_ERD_v2_1.md`(39개 API)를 요구사항 v3.0과 대조했습니다. 그 문서는 ERD v2.1만 보고 썼다고 적혀 있고(요구사항 원문 없음), 그래서 요구사항과 다른 곳이 7군데 있습니다. 추천가 식, 시세 이탈 기준, 발주량 보호 기간(입고 소요일 + 1일)은 우리 것과 같습니다.
+
+| 항목 | 박솔원 명세 | 이 명세 | 결정과 이유 |
+| --- | --- | --- | --- |
+| 선입선출 순서 | 입고일 → lot\_id 순 | 소비기한 이른 순 | 이 명세. REQ-23이 소비기한 순이고, 소비기한은 REQ-19로 고칠 수 있어 입고일 순과 달라질 수 있음 |
+| 재고보다 많은 주문 | 409로 접수를 막음 | 접수하고 '입고 후 출고' 표시 | 이 명세. REQ-04 |
+| 기준 날짜 바꾸기 | API 없음 (내부 일자 전환) | 15번 | 이 명세. REQ-38은 admin이 화면에서 날짜를 정하거나 넘김 |
+| 폐기 | admin이 입고 건별로 전량 폐기 | 날짜를 넘길 때 시스템이 폐기 | 이 명세. REQ-24는 \[시스템\] |
+| 소비기한 임박 알림 | 3일 | 2일★ | 이 명세. REQ-29 |
+| 계약 수익성 | 실제 원가를 null로 둠 (주문-입고 건 연결 없음) | 같은 기간 평균 입고가로 계산 | 이 명세. REQ-27이 그렇게 정의함 |
+| 주문 요청 값 | `contract_id`와 `If-Match` 헤더 필수 | 품종·수량만 | 이 명세. 계약은 서버가 찾음 |
+| 입고 등록 | 한 건씩 JSON, lot\_id를 밖에서 받음 | CSV 업로드, lot\_id는 서버가 만듦 | 이 명세. REQ-18이 CSV |
+| 경로 | `/api/v1/orders`처럼 같은 주소에 역할별 응답 | `/api/user`·`/api/admin` 나눔 | 이 명세. admin 기능을 user가 아예 못 보게 하기로 함 |
+| 동시 수정 | 모든 수정에 ETag·`If-Match` 필수 | 품종 잠금만 | 안 받음. admin 한 명이 쓰는 시연이라 화면·서버 일만 늘어남. `FOR UPDATE` 잠금만 받음 |
+| 쪽 나누기 | page·page\_size (20개) | 없음 | 안 받음. 기간 기본값 30일만 받음 |
+| 품종 등록·수정, 거래명세서 PDF, 일별 판매 목록 | 있음 | 없음 | 안 받음. 요구사항에 없음 (품종은 마스터 135개 고정) |
+| 오류 형식 | `detail.code`·`message`·`fields` | 메시지만 | **받음** |
+| 같은 상태 다시 요청 | 200, 바꾸지 않음 | 409 | **받음** |
+| 반올림 | Decimal ROUND\_HALF\_UP | 없음 | **받음** |
+| 오늘 뒤 데이터 | 기준 날짜까지만 읽음 | 없음 | **받음** |
+| 사용 중지 로그인 | 틀린 비밀번호와 같은 401 | 403 | **받음**. 계정 상태를 알려 주지 않음 |
+| 계약 기간 겹침 | 만들거나 확정할 때 검사 | 없음 | **받음** |
+| 예측 없음 | 0이 아니라 "없음"으로 표시 | 직전 기준 날짜 값 | 둘 다: 직전 값, 그것도 없으면 null |
+| `daily_sales` 마감 재고 | 더하지 않고 다시 계산 | 더하기 | **받음** ('정해야 할 것' 6) |
+| 경락가 이력, 판매 가능 후보 | PRD-05, CT-05 | 없음 | **받음** (42·43번) |
+| 우리에만 있는 것 | 없음 | 과거 주문 CSV(REQ-28), 소비기한 고치기(REQ-19), 알림 확인(REQ-31), 품종 일괄 추가(REQ-13), 초안 알림(REQ-14), 비밀번호 바꾸기(REQ-08), 주별·월별 대시보드(REQ-37) | 이 명세 유지. 빠지면 요구사항을 못 채움 |
+
+박솔원 명세의 예시 `contract_start = 2026-10-31`은 설명용입니다. 가상 데이터는 2023-11-06(월)로 잡혀 있습니다. `openapi_ERD_v2_1.json`은 경로가 달라 이 명세로 다시 만들어야 합니다. FastAPI로 만들면 `/openapi.json`이 자동으로 나옵니다.
