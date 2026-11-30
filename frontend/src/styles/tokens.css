@@ -10,6 +10,7 @@
   --color-danger: #d32f2f;
   --color-up: #d32f2f;    /* 가격 상승 */
   --color-down: #1565c0;  /* 가격 하락 */
+  --color-on-primary: #ffffff;  /* primary 배경 위 글자 */
 
   /* 글꼴 */
   --font-base: 'Noto Sans KR', system-ui, sans-serif;
