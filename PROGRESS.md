@@ -1,0 +1,270 @@
+
+# 청과물 재고·발주 관리 시스템 개발 진행 기록
+
+- 담당: Backend 1
+- 작성일: 2026-11-27
+- 개발 기준: ERD v2.3
+- 프로젝트 경로: D:\backend
+
+## 1. 개발 환경 구축
+
+- [x] 프로젝트 폴더 구조 구성
+- [x] Python 가상환경 venv 구축
+- [x] Python 3.13 설치 경로 및 기존 venv 실행 확인
+- [x] FastAPI 설치
+- [x] SQLAlchemy 설치
+- [x] PyMySQL 설치
+- [x] python-dotenv 설치
+- [x] PyJWT 설치
+- [x] pwdlib 및 bcrypt 설치
+- [x] requirements.txt 작성
+- [x] MySQL 8.0 설치
+- [x] MySQL Workbench 연결
+- [x] 개인 개발용 produce_dev 데이터베이스 생성
+- [x] app/database.py 작성
+- [x] app/main.py 작성
+- [x] Uvicorn 서버 실행 확인
+- [x] FastAPI Swagger 접속 확인
+- [x] FastAPI와 MySQL 연결 테스트
+- [x] 루트 .gitignore 작성 및 app/.env.example 위치와 빈 비밀값 확인
+
+## 2. 인증 기본 기능
+
+- [x] app/.env 작성
+- [x] app/core/config.py 작성
+- [x] app/core/security.py 작성
+- [x] JWT 환경변수 인식 테스트
+- [x] JWT 알고리즘 HS256 설정
+- [x] JWT 만료시간 60분 설정
+- [x] bcrypt 해싱 테스트
+- [x] 비밀번호 일치 및 불일치 검증 테스트
+- [x] 비밀번호 UTF-8 72바이트 제한
+- [x] JWT 생성 및 디코딩 테스트
+- [x] 잘못된 JWT 검증 테스트
+- [x] app/schemas/user.py 기본 작성
+- [x] LoginRequest 기본 테스트
+- [x] LoginResponse 기본 테스트
+- [x] Account 응답 스키마 기본 테스트
+- [x] JWT 60분 및 만료·잘못된 토큰 검증 테스트
+- [ ] JWT 비밀키 교체 여부 확인
+- [x] 최신 API 기준 로그인 및 내 계정 응답 스키마 보완
+- [x] bcrypt 비밀번호 검증 함수 복원 및 일치·불일치·잘못된 해시 검증
+- [ ] PasswordChangeRequest 추가 테스트
+- [x] 로그인 요청 검증 오류에서 입력값과 민감정보 제외
+
+현재 인증 설정:
+- JWT: HS256
+- 만료시간: 60분
+- bcrypt: 최대 72바이트
+
+최신 API 명세서에는 JWT 8시간이 제안되어 있으나,
+현재 개인 개발에서는 60분을 유지한다.
+
+## 3. 이전 ERD 모델 작성 이력
+
+- [x] models/user.py 작성
+- [x] models/admin_account.py 작성
+- [x] models/client.py 작성
+- [x] 관리자 모델 인식 테스트
+- [x] 거래처 모델 인식 테스트
+- [x] MySQL 테이블 생성
+- [x] admin_account 및 client 테이블 구조 확인
+
+위 모델은 이전 ERD를 기준으로 작성되었다.
+최신 ERD v2.3에서는 통합 account 구조를 사용한다.
+
+기존 user.py 및 admin_account.py는 보관 상태이며,
+신규 통합 계정 구현에서는 사용하지 않는다.
+
+## 4. 현재 MySQL 상태
+
+데이터베이스: produce_dev
+
+2026-11-27 읽기 전용 트랜잭션에서 MySQL 8.0.46 접속 성공.
+스키마의 문자 집합은 `utf8mb4`, 정렬 규칙은 `utf8mb4_unicode_ci`이다.
+`SHOW FULL TABLES`, `SHOW CREATE TABLE`, `SELECT COUNT(*)`로 확인했다.
+
+| 테이블 | 행 수 | ERD v2.3 대비 |
+|---|---:|---|
+| account | 2 | 일치. 테스트 관리자와 거래처 계정 각 1건 |
+| setting | 1 | 구조 일치. 2026-11-30 초기 설정 등록 |
+| client | 1 | 일치. 이전 로그인 컬럼과 인덱스 제거 완료, 테스트 거래처 1건 등록 |
+| price_contract | 0 | 일치 |
+| price_contract_line | 0 | 일치 |
+| product | 0 | 일치 |
+| auction_price | 0 | 일치 |
+| admin_account | 0 | 이전 관리자 계정 테이블 |
+| users | 0 | 이전 테스트 계정 테이블 |
+
+일시 기본값의 `now()`와 `CURRENT_TIMESTAMP`는 같은 의미다.
+변경 직전에 `client`에 쓰기 잠금을 걸고 0행을 재확인했다.
+변경 전 정의를 `sql/client_before_erd_v2_3_2026-11-27.sql`에 백업하고 내용을 검증했다.
+승인 범위에 따라 `client.login_id`, `client.password_hash`, `login_id` UNIQUE 인덱스를 제거했다.
+`client.client_id` 기본키와 `account.client_id → client.client_id` 외래키를 유지했다.
+나머지 8개 테이블의 `SHOW CREATE TABLE` 결과는 변경 전후에 동일했다.
+
+## 5. ERD v2.3 모델 우선 개발
+
+팀 요청에 따라 로그인 API 구현보다
+1~7번 SQLAlchemy 모델 작성을 우선한다.
+
+- [x] 01. account.py 작성 및 검증
+- [x] 02. setting.py 작성 및 검증
+- [x] 03. client.py 수정 및 검증
+- [x] 04. price_contract.py 작성 및 검증
+- [x] 05. price_contract_line.py 작성 및 검증
+- [x] 06. product.py 작성 및 검증
+- [x] 07. auction_price.py 작성 및 검증
+- [x] 7개 모델 통합 인식 테스트
+- [x] 외래키 및 복합 기본키 검증
+- [x] 기존 MySQL 테이블 구조 및 정확한 행 수 확인
+- [x] 최신 ERD 구조와 MySQL 동기화
+- [x] 실제 MySQL 1~7번 테이블 구조와 제약조건 정의 검증
+- 보류: 전체 제약조건 동작 테스트와 실제 프로젝트 데이터 적재
+- 보류: Git 업로드 준비, 팀 브랜치 확인, 커밋 및 푸시 (다음 주 예정)
+
+`import app.models`로 공통 `Base.metadata`에 7개 모델을 등록한다.
+모델 검증은 SQLAlchemy 매퍼 설정과 MySQL용 테이블 생성 SQL 컴파일로 수행했다.
+실제 MySQL에서 7개 테이블의 컬럼명·순서·타입·NULL·기본값, PK, FK, UNIQUE, CHECK, 모델에 선언된 인덱스를 SQLAlchemy 모델과 대조했다. 모두 통과했고 대상 테이블은 각각 0행이었다.
+ERD v2.3 모델 1~7번 작성과 MySQL 스키마 적용은 완료로 정리한다.
+
+### 모델 명명 규칙
+
+| 파일 | Class | __tablename__ |
+|---|---|---|
+| account.py | Account | account |
+| setting.py | Setting | setting |
+| client.py | Client | client |
+| price_contract.py | PriceContract | price_contract |
+| price_contract_line.py | PriceContractLine | price_contract_line |
+| product.py | Product | product |
+| auction_price.py | AuctionPrice | auction_price |
+
+## 6. 인증 API 개발
+
+- [x] 기본 JWT 인증 핵심 기능 검증 완료
+- [x] 로그인 스키마에 client_name 추가
+- [x] 내 계정 조회용 base_date 스키마 추가
+- [x] 관리자·거래처 로그인 시나리오를 격리된 SQLite에서 서비스 수준으로 검증
+- [x] services/auth_service.py 작성 및 토큰·역할·거래처 활성 상태·기준일 조회 검증
+- [x] routers/auth.py 작성 및 main.py 등록
+- [x] POST /api/auth/login
+- [x] GET /api/auth/me 및 Bearer 인증
+- [ ] 관리자 권한 검사
+- [ ] 거래처 권한 검사
+- [x] 비활성 거래처 로그인 및 기존 토큰 접근 차단
+- [x] Swagger 테스트 관리자 로그인 200, JWT 3600초 및 토큰 없는 요청 401 (사용자 직접 확인)
+- [x] Swagger 거래처 로그인·JWT 발급·Bearer 인증 및 `GET /api/auth/me`의 거래처 정보와 `base_date` 확인 (사용자 직접 확인)
+- [x] `T_CL-001` 비활성화 시 신규 로그인 401 및 기존 JWT의 계정 조회 `ACCOUNT_INACTIVE`, 재활성화 후 정상 조회 확인 (사용자 직접 확인)
+- [x] `produce_dev.setting` 초기 설정 등록 및 MySQL 연동 TestClient에서 Bearer 인증 후 내 계정 조회 200 확인
+- [x] 격리된 TestClient에서 HTTP 200, 401, 403, 422, 503 및 OpenAPI 검증
+- [x] Swagger 로그인 실패 확인 (사용자 직접 확인, 테스트 계정 등록 전 `401 INVALID_CREDENTIALS`)
+- [x] `produce_dev.account`에 테스트 관리자 `T_AD-001` (`t_admin01`, `테스트 관리자`) 1건 등록 및 저장된 bcrypt 해시 검증
+
+`GET /api/auth/me`의 `base_date`는 API 명세 필수 항목이다. 설정 행이 없을 때의 503과 `SETTING_UNAVAILABLE` 코드는 팀 명세에 명시되어 있지 않아 기존 서비스 동작을 유지하고 OpenAPI에 기록했다.
+
+### Refresh Token Rotation (RTR)
+
+- [x] 팀 협의로 RTR을 정식 개발 범위에 추가
+- [x] 기존 인증 코드 분석 및 세션·회전·재사용 감지·폐기·로그아웃 상세 설계안 작성
+- [x] 시간 정책 확정. Access Token 60분, Refresh Token 최대 120분, 세션 절대 최대 240분
+- [x] 사용자 수정 설정 확인. VS Code 터미널에서 사용자가 확인한 60·120·240을 별도 설정 로딩 테스트로 재확인했고 `.env`와 `.env.example`의 세 시간 값이 일치했다.
+- [x] `auth_session`, `refresh_token`의 상세 컬럼·타입·제약조건·인덱스 설계안 작성
+- [ ] 쿠키·CSRF 세부 정책 및 폐기 이력 보존 기간 협의
+- [ ] 거래처 비활성화·비밀번호 초기화 시 관련 세션 전체 폐기와 재활성화 후 기존 세션 차단 방식 승인
+- [ ] 승인 후 ERD 및 API 명세 확정, 모델·마이그레이션 구현
+- [ ] 발급·회전·재사용 감지·로그아웃과 비활성 거래처 갱신 차단 구현
+- [ ] 격리 MySQL에서 동시 갱신·로그아웃 충돌 검증 및 HTTP·프론트 연동 테스트
+
+현재는 상세 설계 검토 단계다. 기존 환경설정, Python 코드, MySQL 스키마는 변경하지 않았다. Git 업로드는 보류한다. [RTR 설계안](docs/RTR_설계안.md)
+
+## 7. 향후 담당 기능
+
+- [ ] 거래처 등록 및 계정 발급
+- [ ] 거래처 수정 및 사용 중지
+- [ ] 운영 설정
+- [ ] 품목 및 품종 조회
+- [ ] 경락가 이력 조회
+- [ ] 가격 계약 초안 생성
+- [ ] 가격 계약 추천가 계산
+- [ ] 가격 계약 확정
+- [ ] 계약 기간 중 가격 변경
+- [ ] 계약 품종 추가 및 판매 중단
+- [ ] 입고 CSV 등록
+- [ ] 입고 로트 조회
+- [ ] 소비기한 수정
+- [ ] 품종별 재고 조회
+- [ ] 소비기한별 재고 조회
+- [ ] 과거 주문 기록 CSV 등록
+- [ ] 판매 및 폐기 집계
+- [ ] 폐기 손실 금액 (선택)
+- [ ] 계약 수익성 비교 (선택)
+- [ ] 대시보드
+- [ ] 팀 프로젝트 통합 테스트
+
+### 경락가 자동 수집 (REQ-47)
+
+팀 수집 안내는 [docs/README.md](docs/README.md)에 있다. 현재 `마스터.csv`가 없어 수집 프로그램 실행과 실제 데이터 적재를 보류한다.
+
+- [ ] 팀 마스터 데이터와 정산 매칭 파일을 확보한다. MySQL 연동 전에 `product`와 `auction_price`를 초기 적재한다.
+- [ ] `DATA_GO_KEY` 환경변수로 KAMIS 도매가와 aT 정산가 API를 연동하고 `product.market`에 따라 품종별 수집 시장을 적용한다.
+- [ ] 마지막 수집일 7일 전부터 실행일까지 다시 수집한다. `auction_price`에 품목·품종·날짜 복합 기본키로 UPSERT하는지 검증하고 일일 실행을 설정한다.
+- [ ] 시연 기준일(`setting.base_date`, 2026-10-30) 뒤의 경락가가 업무 조회에 포함되지 않는지 검증한다.
+- [ ] Git 업로드 전 API 인증키와 `원본/`, `수집_로그.txt`, `새가격.csv`가 업로드 대상에 포함되지 않았는지 확인한다.
+
+## 8. 현재 작업 위치
+
+ERD v2.3의 1~7번 SQLAlchemy 모델 작성 및 MySQL 스키마 적용을 완료했다. 인증 서비스와 라우터를 연결하고 격리 HTTP 테스트를 완료했다. 실제 프로젝트 데이터 적재, REQ-47 수집, Git 업로드, 전체 DB 제약조건 테스트는 보류한다.
+
+다음 작업:
+1. 기존 가상환경을 사용한다. `py -0p`에서 `C:\Users\PC\AppData\Local\Programs\Python\Python313\python.exe`를 확인했고, `venv\Scripts\python.exe -B -V`가 Python 3.13.13을 출력했다. 제한된 실행 환경에서는 해당 경로 접근이 거부되어 DB 조회는 Codex 런타임과 기존 PyMySQL로 수행했다.
+2. 후속 관리자·거래처 전용 라우터에서 기존 서비스의 역할별 접근 검사를 연결한다.
+3. 팀과 초기 설정 누락 시 `503 SETTING_UNAVAILABLE`을 공통 API 명세에 추가할지 확인한다.
+
+## 9. 미확정 및 협의 필요 사항
+
+- 팀 전체 JWT 유효시간 통일
+- 거래처 본인 비밀번호 변경 API
+- 시세 이탈 알림 확인 API의 200/204 응답 통일
+- 기준 날짜 변경 API 담당자
+- 가상 데이터 최종 적재 방식
+- 기준 날짜 시점의 재고 스냅샷
+- Git 저장소 구조 및 브랜치 규칙
+- 머신러닝 예측 결과 연동
+
+## 10. 작업 이력
+
+### 2026-11-27
+
+- 기본 인증 기능 테스트 완료
+- 관리자 및 거래처 분리형 모델 테스트 완료
+- ERD v2.1에서 v2.2로 변경
+- 관리자와 거래처 계정을 account로 통합
+- ERD v2.3으로 변경
+- price_alert_check 테이블 추가 확인
+- 판매 가능 품종 기준 7일 확정
+- 개인 MySQL 개발 방식 확정
+- 로그인 유지시간 60분 유지 결정
+- Backend 1의 1~7번 모델 우선 작성 결정
+- VS Code Codex 연동을 위한 개발 지침 및 진행 기록 작성
+- ERD v2.3 모델 7개를 반영하고 오프라인에서 MySQL용 SQL 생성을 검증
+- 기존 스키마를 확인한 뒤 명시적으로 적용할 수 있도록 서버 시작 시 자동 테이블 생성 제거
+- `produce_dev`의 9개 테이블 구조와 행 수를 읽기 전용으로 확인. 1~7번 중 `client`에만 이전 로그인 필드가 남아 있음
+- 접근 제한 밖에서 기존 Python 3.13.13 설치와 venv 실행 확인. 가상환경 변경 없음
+- 승인 후 `client` 0행 재확인 및 스키마 백업, 이전 로그인 컬럼과 UNIQUE 인덱스 제거, 1~7번 실제 MySQL 구조 검증 완료
+- 인증 개발 재개. 로그인 응답의 거래처 이름과 내 계정 응답의 기준일을 추가하고 bcrypt 검증 함수를 복원했다. 임시 JWT 키로 3600초 만료 및 만료 토큰 거부를 확인했다
+- 팀 경락가 수집 안내를 바탕으로 REQ-47 개발 지침과 향후 작업을 기록했다. 마스터 데이터가 없어 수집 실행과 적재를 보류했다.
+
+### 2026-11-30
+
+- 통합 계정 인증 서비스에서 기존 bcrypt·JWT 함수와 응답 스키마를 재사용했다.
+- 인메모리 SQLite에서 관리자·거래처 로그인, JWT 3600초, 토큰 누락·오류·만료, 역할 불일치, 토큰 발급 후 거래처 비활성화, 기준일 조회 및 설정 누락을 검증했다. 실제 MySQL에 데이터를 적재하지 않았다.
+- 인증 라우터를 FastAPI에 연결하고 요청 검증 오류에 공통 422 응답을 적용했다. 인메모리 SQLite와 TestClient로 HTTP 테스트 6개를 실행해 모두 통과했다. 관리자·거래처 로그인 및 계정 조회, JWT 3600초, 토큰 오류, 거래처 비활성화, 민감 입력값 제거, 초기 설정 미등록, OpenAPI를 확인했다.
+- 사용자가 MySQL Workbench에서 `account`가 0행임을 확인했고, 계정 등록 전 Swagger에서 로그인 실패 응답 `401 INVALID_CREDENTIALS`를 확인했다.
+- 기본키와 로그인 ID 중복을 확인한 뒤 테스트 관리자 한 건을 등록했다. 커밋 후 별도 세션에서 계정 정보, `client_id = NULL`, bcrypt 해시 일치를 확인했다. Swagger 로그인 성공 테스트는 남아 있다.
+- 테스트 데이터 명명 규칙을 AGENTS.md에 추가했다. 실제 프로젝트 데이터 적재와 Git 업로드는 계속 보류한다.
+- 사용자가 Swagger에서 `t_admin01` 로그인 200과 JWT 3600초, 토큰 없는 접근 401, 초기 설정 누락 상태의 `GET /api/auth/me` 503 `SETTING_UNAVAILABLE`을 확인했다.
+- `produce_dev.setting`이 0행임을 확인한 뒤 `id=1`, `base_margin=0.2500`, `min_margin=0.1000`, `lead_days=1`, `contract_start=2023-11-06`, `base_date=2026-10-30`을 등록하고 커밋 후 재조회했다.
+- 기존 토큰 생성 함수와 실제 MySQL을 연결한 TestClient로 `GET /api/auth/me`의 토큰 없음 401과 유효한 테스트 관리자 Bearer 토큰 사용 시 200 및 `base_date=2026-10-30`을 확인했다. 인증 코드는 변경하지 않았고 RTR은 설계 단계로 유지했다.
+- `produce_dev`에서 중복 확인 후 테스트 거래처 `T_CL-001`과 테스트 계정 `T_US-001`(`t_client01`, `user`)을 한 트랜잭션으로 등록했다. 기존 `hash_password`를 재사용했다. `client`는 0→1행, `account`는 1→2행이다.
+- `sql/backend1_dev.sql`의 검증용 SELECT 4개로 거래처, 계정, 기존 관리자, PK·FK 연결을 확인했고 커밋 후 JOIN을 재확인했다. 기존 관리자, `setting`, 스키마, Python 및 SQL 파일은 변경하지 않았다. RTR 구현과 Git 업로드는 보류한다.
