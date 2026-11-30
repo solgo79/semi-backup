@@ -1,0 +1,13 @@
+@import './tokens.css';
+
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: var(--font-base);
+  font-size: var(--text-md);
+  color: var(--color-text);
+  background: var(--color-bg);
+}
+
+button, input, select { font: inherit; }
