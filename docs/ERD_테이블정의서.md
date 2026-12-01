@@ -1,8 +1,15 @@
 # ERD 테이블 정의서
 
-정리일: 2026-11-30 (v2.6, 안전 재고 비율·in_date 정리) · 기준: 요구사항 정의서 v3.0, `가상데이터_컬럼정의서.md` · DB: MySQL 8 (utf8mb4)
+정리일: 2026-12-01 (v2.7, RTR 확정: `auth_session`·`refresh_token`) · 기준: 요구사항 정의서 v3.0, `가상데이터_컬럼정의서.md` · DB: MySQL 8 (utf8mb4)
 
 ## 바뀐 점
+
+### v2.7 (2026-12-01): RTR 확정, 인증 테이블 2개
+
+- **근거:** 소수민(백엔드 1)의 RTR 명세 전달사항(2026-12-01, `RTR_설계안.md` 기준). RTR 도입과 시간(액세스 토큰 60분, 리프레시 토큰 최대 120분, 로그인 세션 최대 240분)은 확정이다. CHECK 제약·폐기 사유·보존 기간 같은 세부는 제안대로 적었고 팀 검토 뒤 확정한다.
+- **15절 `refresh_token`(family_id 방식) → 15절 `auth_session` + 16절 `refresh_token`:** 로그인 한 번에 세션 1행, 토큰을 발급·회전할 때마다 토큰 1행. 예전 `family_id`는 `session_id`가 대신하고, 폐기는 세션 단위로 한다. 액세스 토큰(JWT)은 저장하지 않는다. `account`와 다른 테이블은 바뀌지 않는다. 테이블은 16개(업무 14 + 인증 2).
+- **선택 기능이 아니게 됨:** "RTR을 안 넣으면 액세스 토큰 8시간★ 하나" 안은 없어졌다.
+- **같이 맞춘 것:** 14절 확인 API 응답을 204로(API 명세 36번과 같게), 11절 `end_stock_qty`는 더하지 않고 다시 계산(API 명세 '정해야 할 것' 6과 같게), 11절 과거 주문 CSV는 이 표를 바꾸지 않음(API 34번과 같게).
 
 ### v2.6 (2026-11-30): 안전 재고 비율, in_date 삭제
 
@@ -14,7 +21,7 @@
 - **`setting.lead_days` 삭제:** 실제로는 경매 당일 낙찰받아 당일 거래한다. 그래서 입고일 = 경매일이다. 입고일이 오늘 뒤인 입고 건(도착 예정)이 생기지 않아, 발주량 추천이 이미 산 물량을 또 추천하는 문제도 없어진다.
 - **`lot.in_date`:** v2.5에서는 `in_date = auction_date`로 두었다가 v2.6에서 없앴다.
 
-### v2.4 (2026-11-30): 선택 기능 RTR
+### v2.4 (2026-11-30): 선택 기능 RTR (v2.7에서 바뀜)
 
 - **새 테이블 `refresh_token` (15절, 선택):** REQ-48(리프레시 토큰 순환)을 넣을 때만 만든다. 넣지 않으면 이 테이블 없이 액세스 토큰(8시간★) 하나만 쓴다. 다른 테이블은 바뀌지 않는다.
 
@@ -74,7 +81,7 @@
   - `auction_price`: 마스터 CSV를 넣는 곳 (REQ-11, 31, 33)
   - `sales_forecast`, `price_forecast`: 예측 결과 저장 (REQ-40)
   - `price_alert_check`: 시세 이탈 알림 확인 기록 (REQ-31)
-  - `refresh_token`: 리프레시 토큰 순환 (REQ-48, 선택)
+  - `auth_session`, `refresh_token`: 로그인 세션과 리프레시 토큰 순환 (REQ-48)
 - **새로 넣은 컬럼.** `setting`에 `base_date`(REQ-38), `min_margin`, `contract_start`(REQ-10)를 넣었다.
 - **테이블로 두지 않은 것.** 아래 기능은 저장하지 않고 요청할 때 계산한다.
   - 알림: 소비기한 임박, 재고 부족, 시세 이탈 (REQ-29~31)
@@ -94,7 +101,8 @@ erDiagram
     account |o--o{ price_contract_line : "바꾼 관리자"
     price_contract_line ||--o| price_alert_check : "시세 이탈 알림 확인"
     account |o--o{ price_alert_check : "확인한 관리자"
-    account ||--o{ refresh_token : "리프레시 토큰 (선택)"
+    account ||--o{ auth_session : "로그인 세션"
+    auth_session ||--o{ refresh_token : "토큰 갱신 이력"
     product ||--o{ price_contract_line : ""
     client ||--o{ customer_order : "주문"
     price_contract ||--o{ customer_order : "주문 단가 근거"
@@ -187,11 +195,15 @@ erDiagram
         date valid_from PK,FK
         varchar checked_by FK
     }
+    auth_session {
+        binary session_id PK
+        varchar account_id FK
+    }
     refresh_token {
         bigint token_id PK
-        varchar account_id FK
-        char token_hash UK
-        char family_id
+        binary session_id FK
+        int generation
+        binary token_hash UK
     }
 ```
 
@@ -403,8 +415,8 @@ erDiagram
 
 - 인덱스: (sales_date). 그날 전체 품종 합계(대시보드)에 쓴다.
 - 이 표는 주문에서 계산할 수 있지만, 집계·대시보드·예측 학습에 빠르게 쓰려고 저장한다.
-- 입고·출고·폐기를 처리할 때 같은 트랜잭션에서 이 표도 고친다 (없으면 넣고, 있으면 더함).
-- 과거 기록 CSV(REQ-28)도 이 표와 주문 테이블에 넣는다.
+- 입고·출고·폐기를 처리할 때 같은 트랜잭션에서 이 표도 고친다. 없으면 넣는다. `sold_qty`·`sales_amount`·`discarded_qty`는 더하고, `end_stock_qty`는 더하거나 빼지 않고 그날 남은 양 합계로 다시 계산한다 (API 명세 '정해야 할 것' 6).
+- 과거 주문 기록 CSV(REQ-28, API 34번)는 주문 테이블에만 넣고 이 표는 바꾸지 않는다. 가상 데이터 기간의 이 표는 `일별_판매폐기.csv`로 따로 적재한다 (2026-12-01 정함). 그래서 34번으로만 올린 과거 기간은 이 표를 읽는 집계·대시보드에 나오지 않는다.
 
 ## 12. sales_forecast — 판매량 예측 결과 (REQ-32, 34, 40)
 
@@ -453,31 +465,82 @@ erDiagram
 - 알림은 저장하지 않는다. 시세 이탈 조건이 맞는 계약 줄 중 이 테이블에 행이 없는 줄만 알림으로 보여 준다.
 - admin이 계약가를 바꾸면 `valid_from`이 새 날짜인 줄이 생긴다. 새 줄에는 확인 기록이 없으므로, 새 가격도 위험하면 알림이 다시 뜬다.
 - 같은 날 다시 바꾸면 그날 줄을 덮어쓰므로(5절) 확인 기록이 그대로 남는다. 확인한 뒤 같은 날 가격을 고친 경우라 다시 띄우지 않아도 된다.
-- 확인 API(36번)는 같은 줄을 두 번 확인해도 200을 돌려주고 바꾸지 않는다 (`INSERT IGNORE`).
+- 확인 API(36번)는 같은 줄을 두 번 확인해도 204를 돌려주고 바꾸지 않는다 (`INSERT IGNORE`).
 - 처음에는 비어 있다. 가상 데이터 CSV는 없다.
 
-## 15. refresh_token — 리프레시 토큰 순환 (REQ-48, 선택, v2.4)
+## 15. auth_session — 로그인 세션 (REQ-48, v2.7)
 
-RTR을 넣을 때만 만든다. 로그인(API 1번)과 토큰 갱신(44번)이 행을 넣고, 갱신·로그아웃(45번)·탈취 감지가 행을 막는다.
+로그인(API 1번) 한 번에 1행을 만든다. 같은 계정이 여러 곳에서 로그인하면 세션도 여러 개다. 폐기는 세션 단위로 한다 (예전 `family_id` 역할).
 
 | 컬럼 | 타입 | 키 | NULL | 기본값 | 설명 |
 | --- | --- | --- | --- | --- | --- |
-| token_id | BIGINT | PK | N | AUTO_INCREMENT | |
-| account_id | VARCHAR(10) | FK → account (ON DELETE CASCADE) | N | | 토큰 주인 |
-| token_hash | CHAR(64) | UK | N | | 토큰 원문의 SHA-256 해시. 원문은 저장하지 않는다 |
-| family_id | CHAR(36) | | N | | 한 번의 로그인에서 이어진 토큰 묶음 (UUID). 로그인할 때 새로 만들고, 갱신한 토큰은 이전 값을 물려받는다 |
-| expires_at | DATETIME | | N | | 만료 시각 = 만든 시각 + 7일★ |
-| used_at | DATETIME | | Y | | 갱신에 쓴 시각. 값이 있는 토큰이 다시 오면 재사용(탈취)으로 본다 |
-| revoked_at | DATETIME | | Y | | 폐기 시각. 로그아웃, 재사용 감지, 비밀번호 변경, 거래처 사용 중지 |
-| created_at | DATETIME | | N | CURRENT_TIMESTAMP | 만든 시각 |
+| session_id | BINARY(16) | PK | N | | 서버가 만드는 UUID. 액세스 토큰의 `sid`에는 UUID 글자로 넣는다 |
+| account_id | VARCHAR(10) | FK → account | N | | 로그인한 계정 |
+| created_at | DATETIME(6) | | N | | 처음 로그인한 UTC 시각 |
+| absolute_expires_at | DATETIME(6) | | N | | 처음 로그인 + 240분. 갱신해도 늘지 않는다 |
+| last_refreshed_at | DATETIME(6) | | Y | | 마지막으로 갱신에 성공한 시각 |
+| revoked_at | DATETIME(6) | | Y | | 세션을 폐기한 시각 (처음 한 번만 적는다) |
+| revocation_reason | VARCHAR(24) | | Y | | 폐기 사유 (아래 표) |
 
-- 인덱스: (account_id), (family_id). 계정이나 묶음의 토큰을 한 번에 폐기할 때 쓴다.
-- 쓸 수 있는 토큰 = `used_at IS NULL AND revoked_at IS NULL AND expires_at > NOW()`.
-- 갱신(44번): 쓸 수 있는 토큰이면 `used_at`을 적고, 같은 `family_id`로 새 행을 넣는다. 한 트랜잭션에서 한다.
-- 재사용 감지: `used_at`이 이미 있는 토큰이 오면 그 `family_id`의 행에 모두 `revoked_at`을 적는다. 그 로그인은 다시 로그인해야 한다.
-- 비밀번호 변경(API 12번)과 거래처 사용 중지(API 11번): 그 `account_id`의 행에 모두 `revoked_at`을 적는다.
-- **시각은 `setting.base_date`가 아니라 서버 실제 시각(`NOW()`)이다.** 기준 날짜는 시연용 '오늘'이고, 토큰 만료는 실제 시간으로 세야 한다.
-- 만료되고 7일★ 지난 행은 지워도 된다 (정기 작업, 선택). 시연 기간에는 지우지 않아도 된다.
+- FK `account_id` → `account.account_id`, ON DELETE RESTRICT. 문자 집합·정렬 규칙은 `account.account_id`와 같게 한다.
+- 인덱스: (account_id, revoked_at) 계정의 세션을 한꺼번에 폐기할 때, (absolute_expires_at) 정리 작업에 쓴다.
+- UNIQUE는 두지 않는다. 한 계정이 여러 곳에서 로그인할 수 있다.
+- CHECK (설계안 후보, 팀 검토 뒤 확정):
+
+```sql
+CHECK (absolute_expires_at > created_at)
+CHECK (last_refreshed_at IS NULL OR
+       (last_refreshed_at >= created_at AND last_refreshed_at < absolute_expires_at))
+CHECK (revoked_at IS NULL OR revoked_at >= created_at)
+CHECK ((revoked_at IS NULL AND revocation_reason IS NULL) OR
+       (revoked_at IS NOT NULL AND revocation_reason IS NOT NULL))
+CHECK (revocation_reason IS NULL OR revocation_reason IN
+       ('logout', 'token_reuse', 'client_disabled', 'password_reset'))
+```
+
+| 폐기 사유 | 언제 | 폐기 범위 |
+| --- | --- | --- |
+| `logout` | 로그아웃 (API 45번) | 지금 세션만. 다른 곳의 로그인은 그대로 |
+| `token_reuse` | 이미 쓴 리프레시 토큰이 다시 옴 | 그 세션 |
+| `client_disabled` | 거래처 사용 중지 (API 11번) | 그 계정의 모든 세션 |
+| `password_reset` | admin이 비밀번호를 바꿈 (API 12번) | 그 계정의 모든 세션 |
+
+- 사용 중지·비밀번호 변경과 세션 폐기는 같은 트랜잭션에서 한다. 거래처를 다시 사용으로 바꿔도 폐기한 세션은 되살리지 않는다. SQL로 직접 상태를 바꾸는 운영 경로의 폐기 방법은 따로 정한다.
+- 세션이 끝난 시각 = `absolute_expires_at`과 `revoked_at` 중 이른 것.
+- **시각은 `setting.base_date`가 아니라 서버 실제 UTC 시각이다.** 기준 날짜는 시연용 '오늘'이고, 토큰·세션 만료는 실제 시간으로 센다. `DATETIME(6)` 값은 애플리케이션이 직접 넣는다.
+- 처음에는 비어 있다. 가상 데이터 CSV는 없다.
+
+## 16. refresh_token — 리프레시 토큰 갱신 이력 (REQ-48, v2.7)
+
+로그인할 때 첫 토큰(generation 1)을, 갱신(API 44번)할 때마다 다음 세대 토큰을 1행씩 넣는다.
+
+| 컬럼 | 타입 | 키 | NULL | 기본값 | 설명 |
+| --- | --- | --- | --- | --- | --- |
+| token_id | BIGINT UNSIGNED | PK | N | AUTO_INCREMENT | |
+| session_id | BINARY(16) | FK → auth_session, UK(session_id, generation) | N | | 속한 로그인 세션 |
+| generation | INT UNSIGNED | UK(session_id, generation) | N | | 처음 1, 갱신할 때마다 +1 |
+| token_hash | BINARY(32) | UK | N | | 토큰 원문의 SHA-256 다이제스트. 원문은 저장하지 않는다 |
+| issued_at | DATETIME(6) | | N | | 발급한 UTC 시각 |
+| expires_at | DATETIME(6) | | N | | MIN(발급 + 120분, 세션의 `absolute_expires_at`) |
+| used_at | DATETIME(6) | | Y | | 갱신에 써서 소모된 시각. 값이 있는 토큰이 다시 오면 재사용(탈취)으로 본다 |
+
+- FK `session_id` → `auth_session.session_id`, ON DELETE RESTRICT.
+- UNIQUE: (token_hash), (session_id, generation). 세션으로 찾을 때는 복합 UNIQUE의 앞 컬럼을 쓰므로 `session_id` 단독 인덱스는 두지 않는다.
+- `account_id`, `family_id`, `revoked_at`은 두지 않는다. 계정과 폐기 상태는 세션에서 찾는다.
+- CHECK (설계안 후보, 팀 검토 뒤 확정):
+
+```sql
+CHECK (generation >= 1)
+CHECK (expires_at > issued_at)
+CHECK (used_at IS NULL OR (used_at >= issued_at AND used_at < expires_at))
+```
+
+- 토큰 원문은 안전한 32바이트 난수로 만든 불투명 문자열이다. 원문·쿠키·Authorization 헤더는 로그에 남기지 않는다. 계정 비밀번호는 그대로 bcrypt다.
+- 쓸 수 있는 토큰 = `used_at IS NULL`이고 `expires_at`이 지나지 않았고, 세션이 폐기·만료되지 않은 것.
+- 갱신(44번): 해시로 토큰을 찾은 뒤 쓰기 트랜잭션에서 `client`(거래처면) → `account` → `auth_session` → `refresh_token` 순서로 `SELECT ... FOR UPDATE`로 잠그고 다시 확인한다. 세션 여러 개를 잠글 때는 PK 순서다. 지금 토큰에 `used_at`을 적고, generation + 1 새 행을 넣고, 세션의 `last_refreshed_at`을 고친다. 한 트랜잭션이다.
+- 재사용 감지: 살아 있는 세션에 `used_at`이 있는 토큰이 오면, 그 토큰의 만료와 관계없이 세션을 폐기(`token_reuse`)한다. 폐기를 먼저 커밋한 뒤 401을 돌려준다 (예외로 롤백돼 폐기 기록이 사라지지 않게). 같은 토큰으로 동시에 갱신하면 하나만 성공하고 나머지는 재사용으로 처리된다.
+- 두 테이블 모두 InnoDB. 다른 테이블을 봐야 하는 조건(토큰 만료가 세션 절대 만료를 넘지 않음 등)은 서비스 코드에서 확인한다.
+- 보존 (제안): 세션이 살아 있는 동안은 소모·만료된 토큰도 지우지 않는다 (재사용 감지에 필요). 세션이 끝나고 7일 지나면 `refresh_token` → `auth_session` 순서로 지운다. 정리는 하루 한 번이고 선택이다. 시연 기간에는 하지 않아도 된다.
 - 처음에는 비어 있다. 가상 데이터 CSV는 없다.
 
 ## CSV → 테이블
@@ -502,6 +565,8 @@ RTR을 넣을 때만 만든다. 로그인(API 1번)과 토큰 갱신(44번)이 �
 - **위험 완충분 자료.** 성능 리포트에는 품종별 "실제가 예측보다 높았던 비율"과 품종별 기준선 비교가 없다. 머신러닝 담당이 만들어야 `buffer_rate`, `use_model`을 채울 수 있다.
 - **`daily_sales`에 거래가 없는 날도 행을 만들지.** 재고만 있고 출고·폐기가 없는 날이다.
 - **계정 테이블 (v2.2에서 정함).** 하나로 합치고 `role`로 나눈다.
+- **RTR 세부 (v2.7, 팀 검토).** 15·16절의 CHECK 제약, 폐기 사유 4개, 보존 7일·하루 한 번 정리는 소수민 제안대로 적었다. 쿠키·CSRF 값은 API 명세 공통 규칙에 있다. 팀 검토 뒤 확정한다.
+- **과거 주문 CSV와 `daily_sales` (12-01 정함).** 과거 주문 CSV(API 34번)는 주문 테이블에만 넣는다. 가상 데이터 기간의 `daily_sales`는 `일별_판매폐기.csv`로 적재한다 (11절).
 - **시세 이탈 알림 확인 기록 (v2.3에서 정함).** "한 번만" 규칙을 두고 `price_alert_check`를 넣는다.
 - **가격이 7일 넘게 없는 품종 (v2.3에서 정함).** 재고도 없으면 판매 가능 품종이 아니어서 계약·주문 목록에서 빠진다.
 - 아이디 자리수 등 VARCHAR 길이는 제안 값이다. 화면 설계와 맞춰 정한다.
