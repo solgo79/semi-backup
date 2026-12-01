@@ -44,7 +44,21 @@ export async function createOrder(lines) {
   return order
 }
 
-// API 5번
-export async function getOrders() {
-  return orders
+// API 5번 (값을 비우면 걸러내지 않는다)
+export async function getOrders({ from = '', to = '', status = '' } = {}) {
+  return orders.filter(
+    (o) =>
+      (!from || o.order_date >= from) &&
+      (!to || o.order_date <= to) &&
+      (!status || o.status === status),
+  )
+}
+
+// API 8번
+export async function cancelOrder(orderId) {
+  const order = orders.find((o) => o.order_id === orderId)
+  if (!order) throw new Error('없는 주문입니다') // 실제 API는 404
+  if (order.status === '출고') throw new Error('출고된 주문은 취소할 수 없습니다') // 실제 API는 409
+  order.status = '취소' // 이미 취소면 그대로 (API: 200)
+  return { order_id: order.order_id, status: order.status }
 }
