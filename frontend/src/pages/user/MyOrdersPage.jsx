@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { cancelOrder, getOrders } from '../../api/user'
 import './MyOrdersPage.css'
+import { fmt } from '../../utils/format'
 
 const STATUSES = ['접수', '출고', '취소']
-const won = (n) => n.toLocaleString('ko-KR')
+
 
 function MyOrdersPage() {
   const [from, setFrom] = useState('')
@@ -77,7 +78,7 @@ function MyOrdersPage() {
                 <td>{o.order_id}</td>
                 <td>{o.order_date}</td>
                 <td className="num">{o.line_count}</td>
-                <td className="num">{won(o.total_amount)}</td>
+                <td className="num">{fmt(o.total_amount)}</td>
                 <td>
                   {o.status}
                   {o.shipped_date && ` (${o.shipped_date})`}

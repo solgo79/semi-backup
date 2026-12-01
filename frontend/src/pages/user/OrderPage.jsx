@@ -2,11 +2,8 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { createOrder, getContract } from '../../api/user'
 import './OrderPage.css'
+import { CATEGORIES, fmt, keyOf, nameOf } from '../../utils/format'
 
-const CATEGORIES = ['전체', '채소', '나물', '과일', '버섯', '서류']
-const keyOf = (it) => `${it.item_code}-${it.kind_code}`
-const nameOf = (it) => (it.item_name === it.kind_name ? it.item_name : `${it.item_name} (${it.kind_name})`)
-const won = (n) => n.toLocaleString('ko-KR')
 
 function OrderPage() {
   const navigate = useNavigate()
@@ -91,7 +88,7 @@ function OrderPage() {
               <tr key={k}>
                 <td>{it.category}</td>
                 <td>{nameOf(it)}</td>
-                <td className="num">{won(it.unit_price)}</td>
+                <td className="num">{fmt(it.unit_price)}</td>
                 <td className="num">
                   <input
                     className="input qty-input"
@@ -103,7 +100,7 @@ function OrderPage() {
                     onChange={(e) => setQty({ ...qty, [k]: e.target.value })}
                   />
                 </td>
-                <td className="num">{n > 0 ? won(n * it.unit_price) : '-'}</td>
+                <td className="num">{n > 0 ? fmt(n * it.unit_price) : '-'}</td>
               </tr>
             )
           })}
@@ -119,7 +116,7 @@ function OrderPage() {
       <div className="order-submit">
         {invalid && <span role="alert">수량은 1 이상 정수로 넣어 주세요</span>}
         {error && <span role="alert">{error}</span>}
-        <strong>총금액 {won(total)}원</strong>
+        <strong>총금액 {fmt(total)}원</strong>
         <button
           className="btn btn-primary"
           type="button"
