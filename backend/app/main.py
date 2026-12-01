@@ -7,6 +7,10 @@ from sqlalchemy import text
 
 from app.database import engine
 from app.routers.auth import router as auth_router
+from app.routers.dashboard import router as dashboard_router
+from app.routers.inbound import router as inbound_router
+from app.routers.inventory import router as inventory_router
+from app.routers.statistics import router as statistics_router
 
 
 # ==============================
@@ -19,6 +23,10 @@ app = FastAPI(
     version="0.1.0"
 )
 app.include_router(auth_router)
+app.include_router(inbound_router)
+app.include_router(inventory_router)
+app.include_router(statistics_router)
+app.include_router(dashboard_router)
 
 
 @app.exception_handler(RequestValidationError)
