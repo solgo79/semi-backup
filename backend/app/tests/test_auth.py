@@ -11,10 +11,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.core import security
-from app.database import Base, get_db
+from app.database import Base
 from app.main import app
 from app.models import Account, Client, Setting
-from app.services import auth_service
+from app.tests.rtr_fixtures import RTR_HEADERS, configure_rtr_test
 
 
 class AuthHTTPTest(unittest.TestCase):
@@ -51,17 +51,12 @@ class AuthHTTPTest(unittest.TestCase):
         ])
         self.db.commit()
 
-        def override_db():
-            with Session(engine) as db:
-                yield db
-
-        self.enterContext(patch.dict(app.dependency_overrides, {get_db: override_db}))
+        configure_rtr_test(self, app, engine)
         self.enterContext(patch.multiple(
             security, JWT_SECRET_KEY=self.signing_key, JWT_ALGORITHM="HS256",
             JWT_ACCESS_TOKEN_EXPIRE_MINUTES=60,
         ))
-        self.enterContext(patch.object(auth_service, "JWT_ACCESS_TOKEN_EXPIRE_MINUTES", 60))
-        self.http = self.enterContext(TestClient(app))
+        self.http = self.enterContext(TestClient(app, headers=RTR_HEADERS))
 
     def login(self, login_id, password=None):
         return self.http.post(
@@ -122,7 +117,8 @@ class AuthHTTPTest(unittest.TestCase):
              "exp": now - timedelta(hours=1)},
             self.signing_key, algorithm="HS256",
         )
-        for authorization in (None, "Basic ignored", "Bearer invalid", f"Bearer {expired}"):
+        legacy = security.create_access_token({"sub": "AD-001", "role": "admin"})
+        for authorization in (None, "Basic ignored", "Bearer invalid", f"Bearer {expired}", f"Bearer {legacy}"):
             with self.subTest(authorization=authorization):
                 headers = {} if authorization is None else {"Authorization": authorization}
                 response = self.http.get("/api/auth/me", headers=headers)

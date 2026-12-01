@@ -47,11 +47,14 @@ class AccountMe(Account):
 # 로그인 성공 및 JWT 토큰 응답
 # ==============================
 
-class LoginResponse(BaseModel):
+class AccessTokenResponse(BaseModel):
 
     access_token: str
     token_type: Literal["bearer"] = "bearer"
     expires_in: int
+
+
+class LoginResponse(AccessTokenResponse):
     account: Account
 
 

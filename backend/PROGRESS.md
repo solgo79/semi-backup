@@ -343,3 +343,39 @@ ERD v2.3의 1~7번 SQLAlchemy 모델 작성 및 MySQL 스키마 적용을 완료
 - 신규 격리 MySQL 8.0.46의 최종 테스트 9개가 통과했다. 두 독립 연결에서 토큰 조회 후 동시 회전을 시도해 성공 한 건, 401 한 건, 계열 폐기 커밋을 확인했다. 회전 실패 롤백, 만료 경계, 개별 만료 이후 재사용, 로그아웃, 일괄 폐기·재활성화, 엄격한 클레임 검증과 기존 로그인·내 계정 조회도 확인했다.
 - 테스트 스키마는 별도 이름으로 생성·보존했다. produce_dev 읽기 전용 확인은 account 2, client 1, setting 1, product 135, auction_price 150861, 인증 테이블 각 0행이다. 운영 스키마와 restore_test는 수정하지 않았다.
 - RTR 서비스는 로그인·권한 검사 라우터에 미연결이다. STEP 06-B에서 쿠키·CSRF·갱신·로그아웃을 연결한다. DB CHECK 8개, 폐기 사유 및 비활성 오류 우선순위 등 팀 검토 조건은 보류 상태를 유지한다.
+
+
+### 2026-12-01 · STEP 06-B RTR API 및 공통 인증
+
+- 로그인에 세션과 Refresh 쿠키 발급을 연결하고, 갱신·로그아웃을 추가했다. /me 및 기존 팀원 API는 기존 authenticate_token 호출을 통해 RTR 세션을 검사한다. 팀원 라우터 파일은 수정하지 않았다.
+- API 명세안대로 Origin·X-CSRF-Protection, 자격 증명 CORS, HttpOnly·SameSite=Strict·경로 제한과 남은 수명 내 Max-Age, 토큰 응답 no-store를 적용했다. RTR_ENV 기본은 production(Secure), 허용 Origin은 명시 설정이 필요하다. local의 루프백 HTTP에서만 Secure 예외를 적용한다. 실제 .env는 수정하지 않았다.
+- 신규 격리 MySQL에서 서비스 및 ASGI HTTP 테스트 15개를 통과했다. 대표 관리자 API 4종의 관리자 200·거래처 403·구형 토큰 401, 로그인·내 계정·회전·재사용·로그아웃·절대 만료·비활성 거래처·쿠키·CSRF·CORS·422·OpenAPI를 확인했다. 별도로 환경 설정 사례 6개를 검증했다.
+- 기존 tests/ 제외 규칙은 유지하고 이미 추적 중인 test_refresh_token.py를 확장했다. httpx2 미설치로 기존 TestClient 스위트는 실행하지 않았다. 구형 JWT를 발급하는 기존 테스트 픽스처에는 새 계약에 맞춘 별도 갱신이 필요하다.
+- produce_dev는 읽기 전용으로 확인했다. account 2, client 1, setting 1, product 135, auction_price 150861, 인증 테이블 각 0행이다. 팀 검토 항목과 RTR DB CHECK 8개는 보류했고, Git 변경 명령은 실행하지 않았다.
+
+
+### 2026-12-01 · STEP 07 거래처 관리
+
+- 빈 거래처 스키마·서비스·라우터를 채우고 기존 require_admin과 RTR 세션 팩토리를 연결했다. API 9 목록, 11 부분 수정, 12 비밀번호 초기화를 구현했다. API 10은 거래처·계정 및 최초 계약 초안 헤더의 원자적 생성까지 완료했다. 추천가와 최초 품종 계약 줄은 STEP 10 의존성으로 남았다.
+- 목록은 기준일 이하 첫 주문일을 집계하고 미기록 record_days는 0으로 처리한다. 예측 API의 첫 출고 주문일과 구분한다. produce_dev에 customer_order가 없어 빈 이력 대신 503 ORDER_HISTORY_UNAVAILABLE을 반환하는 것을 읽기 전용으로 확인했다.
+- 등록 ID는 setting 단일 행 잠금 아래 표준 접두어의 숫자 최대값을 기준으로 발급한다. 테스트 식별자는 제외하며, 로그인 중복 사전 검사와 DB UNIQUE 경쟁을 모두 409로 처리한다. 계약 종료일은 현재 14일 주기의 끝이다.
+- 담당자 이름은 연결된 user 계정 표시 이름에 동기화한다. 비활성화와 비밀번호 초기화는 client→account→auth_session 순으로 잠그고 같은 트랜잭션에서 세션을 폐기한다. 재활성화 시 이전 세션을 되살리지 않는다. 초기화 필드는 new_password, 최소 1바이트·최대 72바이트는 현재 구현상 가정이다.
+- 신규 격리 MySQL에서 거래처 9개 및 기존 RTR 15개 테스트가 모두 통과했다. 독립 연결로 중복 등록, 비활성화와 갱신, 비밀번호 초기화와 로그인의 경합을 확인했고, 강제 오류 시 등록·비활성화·초기화 롤백도 검증했다. 환경 설정 6개, OpenAPI 및 FastAPI DB 상태 확인도 통과했다.
+- test_clients.py는 기존 tests/ 규칙으로 Git 제외되며 규칙은 유지했다. httpx2가 필요한 기존 TestClient 스위트는 실행하지 않았다. produce_dev의 스키마나 데이터에 쓰지 않았고 기존 행 수, 마스터 135·150861행, 인증 테이블 0행을 읽기 전용 확인했다.
+
+
+### 2026-12-01 · STEP 07-A RTR 회귀 테스트 호환성
+
+- 입고·재고·통계·대시보드·기존 인증 테스트의 로그인에 테스트용 Origin과 CSRF 헤더를 전달하고, 읽기 및 RTR 세션 쓰기 의존성을 테스트별 인메모리 SQLite로 연결했다. SQLite에서만 Refresh Token PK를 INTEGER로 선언해 자동 증가를 재현했다. 기존 업무 단언과 구형 JWT 거부 검증은 유지했다.
+- 원본 DB 연결을 차단한 상태에서 입고 5, 재고 3, 통계 5, 대시보드 2개가 통과했다. 별도 신규 MySQL에서 RTR 15개와 거래처 9개가 통과했다. 설정 6개와 OpenAPI 로딩도 확인했다.
+- FastAPI 0.165.0·Starlette 1.10.0을 확인했다. 현재 httpx2와 httpx가 없어 기존 TestClient 인증 6개는 미실행이다. 패키지 설치 및 requirements 변경은 하지 않았다.
+- backend/.gitignore 끝 줄바꿈만 복원했고 tests/ 제외 규칙은 추가하지 않았다. 팀원 업무 코드와 동작은 변경하지 않았다. produce_dev에 쓰지 않았고 마스터 및 인증 테이블 건수가 동일함을 읽기 전용으로 확인했다.
+
+
+### 2026-12-01 · Git 업로드 전 최종 회귀 확인
+
+- 사용자가 CMD에서 httpx2 2.17.0, httpcore2 2.17.0, truststore 0.10.5 설치를 확인했다. pip check는 No broken requirements found였으며 app.tests.test_auth는 6/6 통과했다(Ran 6 tests in 2.024s / OK). 위 STEP 07-A의 기존 인증 미실행 상태는 이 결과로 해소됐다.
+- 이전 검증과 합산해 기존 업무 15/15, RTR 15/15, 거래처 9/9, 환경설정 6/6, 기존 인증 6/6으로 총 51/51을 확인했다.
+- 별도 테스트 의존성 관리 파일이 없어 새 파일을 추가하지 않았다. 테스트 환경에서만 `D:\semi\venv\Scripts\python.exe -m pip install httpx2==2.17.0`으로 설치한다. 운영 requirements.txt는 유지한다.
+- API 9는 개발 DB의 customer_order 의존성이 남아 있고, API 10은 최초 계약 초안 헤더까지 부분 완료다.
+- 최종 검토에서 원본 MySQL 연결을 차단한 상태로 기존 인증 6개를 재실행해 모두 통과했다. Git 등록 후보 20개의 민감정보 패턴 검사와 Python 구문 검사 및 git diff --check도 통과했다.
