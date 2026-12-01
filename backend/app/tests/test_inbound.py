@@ -12,10 +12,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.core import security
-from app.database import Base, get_db
+from app.database import Base
 from app.main import app
 from app.models import Account, Client, DailySales, InventoryLot, Product, Setting
-from app.services import auth_service
+from app.tests.rtr_fixtures import RTR_HEADERS, configure_rtr_test
 
 
 def _build_multipart_body(
@@ -176,11 +176,7 @@ class InboundHTTPTest(unittest.TestCase):
         )
         self.db.commit()
 
-        def override_db():
-            with Session(self.engine) as db:
-                yield db
-
-        self.enterContext(patch.dict(app.dependency_overrides, {get_db: override_db}))
+        configure_rtr_test(self, app, self.engine)
         self.enterContext(
             patch.multiple(
                 security,
@@ -189,7 +185,6 @@ class InboundHTTPTest(unittest.TestCase):
                 JWT_ACCESS_TOKEN_EXPIRE_MINUTES=60,
             )
         )
-        self.enterContext(patch.object(auth_service, "JWT_ACCESS_TOKEN_EXPIRE_MINUTES", 60))
 
         self.admin_token = self._login("admin")
         self.user_token = self._login("user")
@@ -204,7 +199,7 @@ class InboundHTTPTest(unittest.TestCase):
         json_body: dict | None = None,
         multipart: tuple[bytes, str] | None = None,
     ) -> tuple[int, dict | list]:
-        headers: dict[str, str] = {}
+        headers = RTR_HEADERS.copy() if path == "/api/auth/login" else {}
         if token is not None:
             headers["Authorization"] = f"Bearer {token}"
         body = b""

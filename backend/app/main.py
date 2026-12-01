@@ -5,13 +5,16 @@ from typing import Union, get_args, get_origin
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
 from sqlalchemy import text
 
+from app.core.config import RTR_ALLOWED_ORIGINS
 from app.database import engine
 from app.routers.auth import router as auth_router
+from app.routers.client import router as client_router
 from app.routers.dashboard import router as dashboard_router
 from app.routers.inbound import router as inbound_router
 from app.routers.inventory import router as inventory_router
@@ -27,7 +30,15 @@ app = FastAPI(
     description="Backend API",
     version="0.1.0"
 )
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=list(RTR_ALLOWED_ORIGINS),
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Authorization", "Content-Type", "X-CSRF-Protection"],
+)
 app.include_router(auth_router)
+app.include_router(client_router)
 app.include_router(inbound_router)
 app.include_router(inventory_router)
 app.include_router(statistics_router)

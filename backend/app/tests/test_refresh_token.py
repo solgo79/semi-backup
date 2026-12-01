@@ -1,8 +1,11 @@
+import asyncio
+import json
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from hashlib import sha256
+from http.cookies import SimpleCookie
 from itertools import count
 from threading import Barrier
 from unittest.mock import patch
@@ -13,8 +16,13 @@ from sqlalchemy import CheckConstraint, MetaData, create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from app.core import security
-from app.database import engine
-from app.models import Account, AuthSession, Client, RefreshToken, Setting
+from app.database import engine, get_db
+from app.main import app
+from app.models import (
+    Account, AuthSession, Client, CustomerOrder, DailySales, InventoryLot,
+    OrderLine, PriceContract, Product, RefreshToken, Setting,
+)
+from app.routers import auth as auth_router
 from app.schemas.user import LoginRequest
 from app.services import auth_service, rtr_service as rtr
 
@@ -39,7 +47,10 @@ class RefreshTokenTest(unittest.TestCase):
         cls.addClassCleanup(cls.test_engine.dispose)
         cls.enterClassContext(patch.object(security, "JWT_SECRET_KEY", os.urandom(32)))
         metadata = MetaData()
-        tables = [model.__table__.to_metadata(metadata) for model in (Client, Account, Setting, AuthSession, RefreshToken)]
+        tables = [model.__table__.to_metadata(metadata) for model in (
+            Client, Account, Setting, AuthSession, RefreshToken,
+            Product, PriceContract, CustomerOrder, OrderLine, InventoryLot, DailySales,
+        )]
         for table in tables:
             if table.name in ("auth_session", "refresh_token"):
                 for constraint in list(table.constraints):
@@ -251,5 +262,186 @@ class RefreshTokenTest(unittest.TestCase):
             self.error(403, "FORBIDDEN", rtr.authenticate_session_token, db, first.access_token, "admin")
             login = auth_service.login(db, self.user)
             self.assertEqual(login.expires_in, 3600)
-            self.assertEqual(auth_service.get_account_me(db, login.access_token).base_date, date(2026, 10, 30))
+            self.assertEqual(auth_service.get_account_me(db, first.access_token).base_date, date(2026, 10, 30))
+            self.error(401, "UNAUTHORIZED", auth_service.get_account_me, db, login.access_token)
             self.error(401, "UNAUTHORIZED", rtr.authenticate_session_token, db, login.access_token)
+
+    def http(self, method, url, *, body=None, token=None, cookie=None,
+             origin="http://localhost:5173", csrf="1", scheme="http",
+             extra_headers=()):
+        path, _, query = url.partition("?")
+        headers = [(b"host", b"localhost:8000"), *extra_headers]
+        for name, value in (
+            ("origin", origin), ("x-csrf-protection", csrf),
+            ("authorization", f"Bearer {token}" if token else None),
+            ("cookie", f"refresh_token={cookie}" if cookie else None),
+            ("content-type", "application/json" if body is not None else None),
+        ):
+            if value is not None:
+                headers.append((name.encode(), value.encode()))
+
+        payload = json.dumps(body).encode() if body is not None else b""
+        messages = []
+
+        async def receive():
+            return {"type": "http.request", "body": payload, "more_body": False}
+
+        async def send(message):
+            messages.append(message)
+
+        def get_test_db():
+            with self.sessions() as db:
+                yield db
+
+        with patch.dict(app.dependency_overrides, {
+            get_db: get_test_db,
+            auth_router.get_rtr_session_factory: lambda: self.sessions,
+        }):
+            asyncio.run(app({
+                "type": "http", "http_version": "1.1", "scheme": scheme,
+                "method": method, "path": path, "root_path": "",
+                "query_string": query.encode(), "headers": headers,
+                "server": ("localhost", 8000), "client": ("127.0.0.1", 12345),
+            }, receive, send))
+        start = messages[0]
+        content = b"".join(m.get("body", b"") for m in messages[1:])
+        return start["status"], dict(start["headers"]), content
+
+    def http_login(self, request, **kwargs):
+        status, headers, body = self.http(
+            "POST", "/api/auth/login", body=request.model_dump(), **kwargs,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(headers[b"cache-control"], b"no-store")
+        parsed = json.loads(body)
+        self.assertEqual(set(parsed), {"access_token", "token_type", "expires_in", "account"})
+        self.assertEqual(parsed["expires_in"], 3600)
+        self.assertEqual(parsed["token_type"], "bearer")
+        return parsed, self.refresh_cookie(headers)
+
+    def refresh_cookie(self, headers):
+        cookie = SimpleCookie()
+        cookie.load(headers[b"set-cookie"].decode())
+        morsel = cookie["refresh_token"]
+        self.assertTrue(morsel["httponly"])
+        self.assertEqual(morsel["samesite"], "strict")
+        self.assertEqual(morsel["path"], "/api/auth")
+        self.assertFalse(morsel["domain"])
+        return morsel
+
+    def assert_http_error(self, result, status, code):
+        actual, _, body = result
+        self.assertEqual(actual, status)
+        self.assertEqual(json.loads(body)["detail"]["code"], code)
+
+    def test_http_login_me_and_team_admin_api(self):
+        admin, cookie = self.http_login(self.admin)
+        self.assertFalse(cookie["secure"])
+        self.assertTrue(0 < int(cookie["max-age"]) <= 7200)
+        user, _ = self.http_login(self.user)
+        status, _, body = self.http("GET", "/api/auth/me", token=user["access_token"])
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {**user["account"], "base_date": "2026-10-30"})
+        claims = security.decode_access_token(admin["access_token"])
+        self.assertEqual(claims["token_use"], "access")
+        self.assertTrue(bool(UUID(claims["sid"])))
+        legacy = security.create_access_token({"sub": self.admin_id, "role": "admin"})
+        self.assert_http_error(self.http("GET", "/api/auth/me", token=legacy), 401, "UNAUTHORIZED")
+        for path in (
+            "/api/admin/lots", "/api/admin/inventory",
+            "/api/admin/reports/sales?from=2026-10-30&to=2026-10-30",
+            "/api/admin/dashboard",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.http("GET", path, token=admin["access_token"])[0], 200)
+                self.assert_http_error(self.http("GET", path, token=user["access_token"]), 403, "FORBIDDEN")
+                self.assert_http_error(self.http("GET", path, token=legacy), 401, "UNAUTHORIZED")
+
+    def test_http_refresh_rotation_and_reuse(self):
+        issued, old_cookie = self.http_login(self.user)
+        status, headers, body = self.http("POST", "/api/auth/refresh", cookie=old_cookie.value)
+        self.assertEqual(status, 200)
+        self.assertEqual(headers[b"cache-control"], b"no-store")
+        self.assertEqual(headers[b"access-control-allow-credentials"], b"true")
+        replacement = json.loads(body)
+        self.assertEqual(set(replacement), {"access_token", "token_type", "expires_in"})
+        self.assertEqual(replacement["expires_in"], 3600)
+        new_cookie = self.refresh_cookie(headers)
+        self.assertTrue(new_cookie.value != old_cookie.value)
+        self.assertEqual(self.http("GET", "/api/auth/me", token=replacement["access_token"])[0], 200)
+        self.assert_http_error(self.http("POST", "/api/auth/refresh", cookie=old_cookie.value), 401, "UNAUTHORIZED")
+        self.assert_http_error(self.http("POST", "/api/auth/refresh", cookie=new_cookie.value), 401, "UNAUTHORIZED")
+        self.assert_http_error(self.http("GET", "/api/auth/me", token=issued["access_token"]), 401, "UNAUTHORIZED")
+
+    def test_http_logout_removes_cookie_and_only_one_session(self):
+        first, first_cookie = self.http_login(self.admin)
+        other, _ = self.http_login(self.admin)
+        for cookie in (first_cookie.value, first_cookie.value, None):
+            status, headers, body = self.http("POST", "/api/auth/logout", cookie=cookie)
+            self.assertEqual((status, body), (204, b""))
+            self.assertEqual(self.refresh_cookie(headers)["max-age"], "0")
+        self.assert_http_error(self.http("GET", "/api/auth/me", token=first["access_token"]), 401, "UNAUTHORIZED")
+        self.assertEqual(self.http("GET", "/api/auth/me", token=other["access_token"])[0], 200)
+
+    def test_http_csrf_cors_cookie_security_and_validation(self):
+        for method, path in (
+            ("POST", "/api/auth/login"), ("POST", "/api/auth/refresh"), ("POST", "/api/auth/logout"),
+        ):
+            body = self.admin.model_dump() if path.endswith("/login") else None
+            for origin, csrf in ((None, "1"), ("http://localhost:5173.evil.invalid", "1"),
+                                 ("http://localhost:5173", None), ("http://localhost:5173", "0")):
+                self.assert_http_error(self.http(method, path, body=body, origin=origin, csrf=csrf), 403, "CSRF_FAILED")
+        status, headers, _ = self.http(
+            "OPTIONS", "/api/auth/refresh", csrf=None,
+            extra_headers=((b"access-control-request-method", b"POST"),
+                           (b"access-control-request-headers", b"x-csrf-protection")),
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(headers[b"access-control-allow-origin"], b"http://localhost:5173")
+        self.assertEqual(headers[b"access-control-allow-credentials"], b"true")
+        status, headers, _ = self.http(
+            "OPTIONS", "/api/auth/refresh", origin="https://unapproved.invalid", csrf=None,
+            extra_headers=((b"access-control-request-method", b"POST"),),
+        )
+        self.assertEqual(status, 400)
+        self.assertNotIn(b"access-control-allow-origin", headers)
+        _, tls_cookie = self.http_login(self.admin, scheme="https")
+        self.assertTrue(tls_cookie["secure"])
+        with patch.object(auth_router, "RTR_ENV", "production"):
+            _, prod_cookie = self.http_login(self.admin)
+            self.assertTrue(prod_cookie["secure"])
+        result = self.http("POST", "/api/auth/login", body={"password": {"private": "private-value"}})
+        self.assert_http_error(result, 422, "VALIDATION_ERROR")
+        self.assertEqual(set(json.loads(result[2])["detail"]["fields"]), {"login_id", "password"})
+        self.assertNotIn(b"private-value", result[2])
+        status, _, body = self.http("GET", "/openapi.json")
+        self.assertEqual(status, 200)
+        spec = json.loads(body)
+        for path in ("login", "me", "refresh", "logout"):
+            self.assertIn(f"/api/auth/{path}", spec["paths"])
+
+    def test_http_inactive_client_and_absolute_session_expiry(self):
+        issued, cookie = self.http_login(self.user)
+        with self.sessions.begin() as db:
+            db.get(Client, self.client_id).active = 0
+        self.assert_http_error(self.http("POST", "/api/auth/login", body=self.user.model_dump()), 401, "INVALID_CREDENTIALS")
+        self.assert_http_error(self.http("POST", "/api/auth/refresh", cookie=cookie.value), 403, "ACCOUNT_INACTIVE")
+        self.assert_http_error(self.http("GET", "/api/auth/me", token=issued["access_token"]), 403, "ACCOUNT_INACTIVE")
+        later = rtr._utc_now() + timedelta(minutes=240)
+        with self.sessions.begin() as db:
+            db.get(Client, self.client_id).active = 1
+        with patch.object(rtr, "_utc_now", return_value=later):
+            self.assert_http_error(self.http("GET", "/api/auth/me", token=issued["access_token"]), 401, "UNAUTHORIZED")
+            self.assert_http_error(self.http("POST", "/api/auth/refresh", cookie=cookie.value), 401, "UNAUTHORIZED")
+
+    def test_http_cookie_max_age_respects_remaining_session_time(self):
+        start = rtr._utc_now() - timedelta(minutes=239, seconds=30)
+        with patch.object(rtr, "_utc_now", return_value=start):
+            first = rtr.create_login_session(self.sessions, self.admin)
+        with patch.object(rtr, "_utc_now", return_value=start + timedelta(minutes=119)):
+            second = rtr.rotate_refresh_token(self.sessions, first.refresh_token)
+        with patch.object(rtr, "_utc_now", return_value=start + timedelta(minutes=238)):
+            third = rtr.rotate_refresh_token(self.sessions, second.refresh_token)
+        status, headers, _ = self.http("POST", "/api/auth/refresh", cookie=third.refresh_token)
+        self.assertEqual(status, 200)
+        self.assertTrue(0 < int(self.refresh_cookie(headers)["max-age"]) <= 30)
