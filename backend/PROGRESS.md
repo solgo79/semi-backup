@@ -3,8 +3,8 @@
 
 - 담당: Backend 1
 - 작성일: 2026-11-27
-- 개발 기준: ERD v2.3
-- 프로젝트 경로: D:\backend
+- 현재 개발 기준: ERD v2.7 / API 명세 45개
+- 백엔드 경로: D:\semi\backend
 
 ## 1. 개발 환경 구축
 
@@ -268,3 +268,20 @@ ERD v2.3의 1~7번 SQLAlchemy 모델 작성 및 MySQL 스키마 적용을 완료
 - 기존 토큰 생성 함수와 실제 MySQL을 연결한 TestClient로 `GET /api/auth/me`의 토큰 없음 401과 유효한 테스트 관리자 Bearer 토큰 사용 시 200 및 `base_date=2026-10-30`을 확인했다. 인증 코드는 변경하지 않았고 RTR은 설계 단계로 유지했다.
 - `produce_dev`에서 중복 확인 후 테스트 거래처 `T_CL-001`과 테스트 계정 `T_US-001`(`t_client01`, `user`)을 한 트랜잭션으로 등록했다. 기존 `hash_password`를 재사용했다. `client`는 0→1행, `account`는 1→2행이다.
 - `sql/backend1_dev.sql`의 검증용 SELECT 4개로 거래처, 계정, 기존 관리자, PK·FK 연결을 확인했고 커밋 후 JOIN을 재확인했다. 기존 관리자, `setting`, 스키마, Python 및 SQL 파일은 변경하지 않았다. RTR 구현과 Git 업로드는 보류한다.
+
+
+### 2026-12-01 · ERD v2.7 STEP 01
+
+- 루트 docs의 ERD v2.7과 API 45개 명세를 확인했다. backend의 AGENTS.md와 기존 진행 기록에는 이전 경로·버전 표기가 남아 있다.
+- Setting의 lead_days를 제거하고 safety_rate DECIMAL(5,4) NOT NULL DEFAULT 0.0500을 반영했다. 프로젝트 코드에서 기존 setting 모델 외 lead_days 참조는 발견되지 않았다.
+- AuthSession과 RefreshToken을 추가해 공통 Base에 기존 11개와 함께 13개를 등록했다. ERD 15·16절의 CHECK 후보는 모델에 반영했으며 팀 최종 검토가 남아 있다.
+- 13개 모델의 MySQL CREATE TABLE 및 선언된 CREATE INDEX 오프라인 컴파일, PK·FK·UNIQUE·CHECK·NULL·타입·기본값 검증, 매퍼 설정 및 기존 앱·인증 import를 확인했다.
+- DB 연결을 차단한 ASGI HTTP 확인에서 인증 없는 내 계정 조회 401, 빈 로그인 요청 422, OpenAPI 200을 확인했다. 기존 테스트 스위트와 MySQL DDL 실행은 수행하지 않았다.
+
+### 2026-12-01 · ERD v2.7 STEP 02
+
+- 기존 앱 DB 설정으로 produce_dev의 MySQL 8.0.46에 읽기 전용 접속했다. 9개 테이블의 컬럼, 자료형, NULL, 기본값, 자동 증가, PK·FK·UNIQUE·CHECK·INDEX, 문자셋·정렬 규칙, 실제 건수를 확인했다. 전체 기본 문자셋은 utf8mb4, 정렬 규칙은 utf8mb4_unicode_ci이며 9개 테이블은 모두 InnoDB이다.
+- 행 수는 account 2, client 1, setting 1, admin_account·users·product·auction_price·price_contract·price_contract_line 각각 0이다. setting에는 lead_days 값 1이 남아 있고 safety_rate는 없다. 나머지 기존 ERD 업무 테이블 6개의 조회 항목은 모델과 일치했다.
+- auth_session·refresh_token 및 팀 협업 대상 customer_order·order_line·inventory_lot·daily_sales는 모델만 있고 DB에 없다. inventory_lot 모델에는 in_date가 없다. sales_forecast·price_forecast·price_alert_check는 DB와 공통 Base 등록 양쪽에 없다. admin_account·users는 빈 레거시 테이블로 확인했다.
+- data/마스터.csv와 data/품종_소비기한.csv는 UTF-8 BOM이며 각각 150861행, 135행이다. 품목·품종 키 집합 135개가 일치했고 소비기한 파일의 품종 키와 마스터의 품목·품종·날짜 키는 중복이 없었다. 품종명·품목명이 일치하고 시장·등급은 품종별로 일정했다.
+- AGENTS.md의 경로, ERD/API 버전, RTR 정책과 향후 origin/soomin 업로드 규칙을 갱신했다. 스키마 변경 순서와 백업·복구 계획을 검토했으며 DDL·DML, CSV 적재, Git 변경은 수행하지 않았다.
