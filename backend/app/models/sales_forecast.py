@@ -1,6 +1,6 @@
 from datetime import date
 from decimal import Decimal
-from database import Base, MYSQL_OPTIONS
+from app.database import Base, MYSQL_OPTIONS
 
 from sqlalchemy import Date, String, Numeric, ForeignKey, ForeignKeyConstraint
 from sqlalchemy.orm import Mapped, mapped_column
