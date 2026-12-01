@@ -58,7 +58,7 @@ def authenticate_token(
 ) -> AccountResponse:
     unauthorized = HTTPException(
         status_code=401,
-        detail={"code": "UNAUTHORIZED", "message": "인증이 필요합니다"},
+        detail={"code": "UNAUTHORIZED", "message": "인증이 만료되었거나 유효하지 않습니다. 다시 로그인해 주세요."},
         headers={"WWW-Authenticate": "Bearer"},
     )
     claims = decode_access_token(token) if token else None
