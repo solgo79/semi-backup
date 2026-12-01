@@ -3,8 +3,8 @@
 
 - 담당: Backend 1
 - 작성일: 2026-11-27
-- 개발 기준: ERD v2.3
-- 프로젝트 경로: D:\backend
+- 현재 개발 기준: ERD v2.7 / API 명세 45개
+- 백엔드 경로: D:\semi\backend
 
 ## 1. 개발 환경 구축
 
@@ -268,3 +268,78 @@ ERD v2.3의 1~7번 SQLAlchemy 모델 작성 및 MySQL 스키마 적용을 완료
 - 기존 토큰 생성 함수와 실제 MySQL을 연결한 TestClient로 `GET /api/auth/me`의 토큰 없음 401과 유효한 테스트 관리자 Bearer 토큰 사용 시 200 및 `base_date=2026-10-30`을 확인했다. 인증 코드는 변경하지 않았고 RTR은 설계 단계로 유지했다.
 - `produce_dev`에서 중복 확인 후 테스트 거래처 `T_CL-001`과 테스트 계정 `T_US-001`(`t_client01`, `user`)을 한 트랜잭션으로 등록했다. 기존 `hash_password`를 재사용했다. `client`는 0→1행, `account`는 1→2행이다.
 - `sql/backend1_dev.sql`의 검증용 SELECT 4개로 거래처, 계정, 기존 관리자, PK·FK 연결을 확인했고 커밋 후 JOIN을 재확인했다. 기존 관리자, `setting`, 스키마, Python 및 SQL 파일은 변경하지 않았다. RTR 구현과 Git 업로드는 보류한다.
+
+
+### 2026-12-01 · ERD v2.7 STEP 01
+
+- 루트 docs의 ERD v2.7과 API 45개 명세를 확인했다. backend의 AGENTS.md와 기존 진행 기록에는 이전 경로·버전 표기가 남아 있다.
+- Setting의 lead_days를 제거하고 safety_rate DECIMAL(5,4) NOT NULL DEFAULT 0.0500을 반영했다. 프로젝트 코드에서 기존 setting 모델 외 lead_days 참조는 발견되지 않았다.
+- AuthSession과 RefreshToken을 추가해 공통 Base에 기존 11개와 함께 13개를 등록했다. ERD 15·16절의 CHECK 후보는 모델에 반영했으며 팀 최종 검토가 남아 있다.
+- 13개 모델의 MySQL CREATE TABLE 및 선언된 CREATE INDEX 오프라인 컴파일, PK·FK·UNIQUE·CHECK·NULL·타입·기본값 검증, 매퍼 설정 및 기존 앱·인증 import를 확인했다.
+- DB 연결을 차단한 ASGI HTTP 확인에서 인증 없는 내 계정 조회 401, 빈 로그인 요청 422, OpenAPI 200을 확인했다. 기존 테스트 스위트와 MySQL DDL 실행은 수행하지 않았다.
+
+### 2026-12-01 · ERD v2.7 STEP 02
+
+- 기존 앱 DB 설정으로 produce_dev의 MySQL 8.0.46에 읽기 전용 접속했다. 9개 테이블의 컬럼, 자료형, NULL, 기본값, 자동 증가, PK·FK·UNIQUE·CHECK·INDEX, 문자셋·정렬 규칙, 실제 건수를 확인했다. 전체 기본 문자셋은 utf8mb4, 정렬 규칙은 utf8mb4_unicode_ci이며 9개 테이블은 모두 InnoDB이다.
+- 행 수는 account 2, client 1, setting 1, admin_account·users·product·auction_price·price_contract·price_contract_line 각각 0이다. setting에는 lead_days 값 1이 남아 있고 safety_rate는 없다. 나머지 기존 ERD 업무 테이블 6개의 조회 항목은 모델과 일치했다.
+- auth_session·refresh_token 및 팀 협업 대상 customer_order·order_line·inventory_lot·daily_sales는 모델만 있고 DB에 없다. inventory_lot 모델에는 in_date가 없다. sales_forecast·price_forecast·price_alert_check는 DB와 공통 Base 등록 양쪽에 없다. admin_account·users는 빈 레거시 테이블로 확인했다.
+- data/마스터.csv와 data/품종_소비기한.csv는 UTF-8 BOM이며 각각 150861행, 135행이다. 품목·품종 키 집합 135개가 일치했고 소비기한 파일의 품종 키와 마스터의 품목·품종·날짜 키는 중복이 없었다. 품종명·품목명이 일치하고 시장·등급은 품종별로 일정했다.
+- AGENTS.md의 경로, ERD/API 버전, RTR 정책과 향후 origin/soomin 업로드 규칙을 갱신했다. 스키마 변경 순서와 백업·복구 계획을 검토했으며 DDL·DML, CSV 적재, Git 변경은 수행하지 않았다.
+
+
+### 2026-12-01 · ERD v2.7 STEP 03 사전 점검
+
+- soomin 브랜치와 기존 앱 설정의 연결 대상 produce_dev(MySQL 8.0.46)를 확인했다. 읽기 전용 재조회에서 STEP 02의 전체 테이블 9개, 각 테이블 행 수와 등록 모델의 컬럼 집합이 유지됐다. setting의 lead_days, account PK 및 FK 대상 문자셋·정렬 규칙을 확인했다.
+- Git 외부의 사용자 전용 디렉터리에 produce_dev 백업을 생성했다. mysqldump 종료 코드 0, 11,726바이트, 9개 테이블 정의와 3개 데이터 구간, 완료 표시를 확인했다. 원본 DB를 선택하는 USE·CREATE DATABASE 및 DROP TABLE 구문은 발견되지 않았다. 격리 DB 복원은 실행하지 않았다.
+- 모델과 적용 후보 SQL을 대조했다. 이번 적용 후보는 safety_rate 추가 및 auth_session·refresh_token 생성이다. lead_days는 유지하고 RTR CHECK 후보 8개는 제외한다. 세 DDL과 변경 후 검증은 명시적 승인 대기 상태다.
+
+
+### 2026-12-01 · STEP 03-A 명세 정합성
+
+- database.py에 공통 MYSQL_OPTIONS(InnoDB, utf8mb4, utf8mb4_unicode_ci)를 추가했다. 팀 예측 모델 두 개의 직접 import 및 MySQL DDL 오프라인 컴파일을 확인했다. 앱 시작 시 등록은 기존 13개를 유지했다.
+- main.py 422 처리에서 선언된 요청 필드명과 배열 인덱스를 보존하고 동적 키와 입력값은 노출하지 않도록 했다. UNAUTHORIZED의 메시지만 최신 명세에 맞췄다.
+- DB 연결을 차단하고 기존 앱 import, OpenAPI, ASGI HTTP 6건(로그인 필드, from·unit, 경로·중첩·배열과 동적 키, 깨진 JSON, 토큰 없음, 자격 증명 실패)을 확인했다. MySQL DDL·DML과 CSV 오류 처리, 팀 API, RTR 구현은 변경하지 않았다.
+
+
+### 2026-12-01 · STEP 03-1 백업 복원 검증
+
+- 기존 produce_dev 백업 11,726바이트와 SHA-256을 확인했다. 덤프 완료 시각을 제외하고 현재 원본 덤프와 일치했으며, 기존 파일을 유지했다. 복원 입력에 USE·CREATE DATABASE·DROP 및 원본 스키마 직접 참조가 없음을 확인했다.
+- 새 produce_dev_restore_test에만 복원했다(mysql 종료 코드 0). 원본과 검증용 DB의 문자셋·정렬 규칙은 utf8mb4·utf8mb4_unicode_ci다. account 2행, client 1행, setting 1행, 나머지 6개 0행의 전체 데이터와 구조를 대조했다.
+- 일부 SHOW CREATE TABLE 출력에 복원본의 열 문자셋이 명시적으로 표시됐다. 해당 표기만 정규화한 DDL과 INFORMATION_SCHEMA의 실제 열 문자셋·정렬 규칙, 타입·NULL·기본값·자동 증가를 별도로 대조했고 모두 일치했다. PK·FK·UNIQUE·CHECK·INDEX도 동일했다.
+- 복원 이후 원본 덤프를 다시 비교해 변경이 없음을 확인했다. 검증용 DB는 보존했다. 원본 스키마 동기화는 실행하지 않았다.
+
+
+### 2026-12-01 · STEP 03-2 스키마 동기화
+
+- soomin 및 produce_dev(MySQL 8.0.46)를 확인했다. 실행 코드에 lead_days 참조가 없었으며, 직전 원본 덤프와 기존 검증 백업 및 복원본의 구조·데이터가 일치했다.
+- 승인된 순서대로 setting.safety_rate 추가, auth_session 생성, refresh_token 생성, setting.lead_days 삭제를 적용했다. 각 문장 직후 검증했고, 실제 실행 SQL을 sql/step03_2_erd_v2_7.sql에 기록했다.
+- 실제 테이블은 9개에서 11개로 증가했다. account 2행, client 1행, setting 1행의 유지 대상 값과 나머지 기존 테이블의 구조 및 전체 데이터를 대조했다. safety_rate는 0.0500이며 신규 테이블은 각각 0행이다.
+- 신규 테이블의 타입, PK·FK(RESTRICT)·UNIQUE·INDEX, InnoDB와 정렬 규칙을 검증했다. RTR CHECK 8개는 모델에만 있다. 공통 Base 13개 유지, 팀 협업 모델 4개는 DB 미생성, 레거시 2개는 보존 상태다.
+- FastAPI의 DB 상태 확인 및 OpenAPI 요청은 각각 HTTP 200이었다. Python과 백업·검증용 DB는 변경하지 않았고, CSV 적재와 RTR 서비스 구현 및 Git 업로드는 수행하지 않았다.
+
+
+### 2026-12-01 · STEP 04 마스터 초기 적재 코드
+
+- data/마스터_적재.py를 구현했다. 기본 모드에서 파일 위치 기준으로 두 CSV를 확인하며, 실제 적용은 --apply 옵션에서만 수행한다. 기존 수집 스크립트와 CSV는 유지했다.
+- 원본 UTF-8 BOM 파일에서 product 135행, auction_price 150,861행을 구성했다. 코드의 앞자리 0, 소비기한 4~21일, 기준 날짜 이후를 포함한 전체 경락가와 freq 미저장을 확인했다.
+- 인메모리 SQLite에서 전체 적재 및 재실행(추가 0건), 기존 품종·가격 충돌, 후속 배치 SQL 오류 시 전체 롤백을 검증했다. 임시 CSV 오류 사례 10개와 앱 import·OpenAPI 로딩도 확인했다.
+- produce_dev 읽기 전용 재조회 결과 product와 auction_price는 각각 0행이다. STEP 04에서 실제 MySQL 적재 및 스키마 변경은 수행하지 않았다.
+
+
+### 2026-12-01 · STEP 05 마스터 실제 초기 적재
+
+- soomin과 produce_dev(MySQL 8.0.46)를 확인했다. 적재 및 재실행 직전에 다른 활성 DB 작업·쓰기 트랜잭션·활성 DB 이벤트가 없음을 확인했고, 실행 중인 가격 수집·적재 Python 프로세스도 사전에 점검했다.
+- 기존 검증 백업과 복원용 DB를 보존하고, 최신 11개 테이블을 포함한 신규 백업을 Git 외부 사용자 전용 경로에 생성했다. mysqldump 종료 코드 0, 13,882바이트, SHA-256 재조회, 11개 테이블 정의 및 기존 데이터 구간을 검증했다.
+- 지정 가상환경에서 기본 검증 및 --apply를 실행했다. product 0→135행, auction_price 0→150,861행, 최초 15.4초였다. 같은 명령 재실행은 8.7초, 신규 삽입은 두 테이블 모두 0행이다.
+- CSV와 모든 복합 키·값 및 품종별 경락가 건수를 대조했다. 기간은 2021-01-04~2026-11-21, 소비기한은 4~21일이며 코드의 앞자리 0을 보존했다. NULL·키 중복·FK 누락은 0건이다.
+- 기준일 2026-10-30 가격 97행, 기준일 포함 최근 7일(10-24~10-30) 101품종, 기준일 이후 1,537행을 확인했다. 최근 평균은 151/00 3,036.00원, 152/00 1,650.17원, 211/98 504.00원이다.
+- 전체 스키마 및 적재 대상 외 모든 테이블의 데이터가 적재 전후 동일했다. FastAPI DB 상태 확인 및 OpenAPI는 HTTP 200이었다. 기존 Python·CSV·스키마 변경, 수집 실행, Git 업로드는 수행하지 않았다.
+
+
+### 2026-12-01 · STEP 06-A RTR 핵심 서비스
+
+- rtr_service.py에 로그인 세션·최초 토큰, Refresh Token 회전과 재사용 폐기, RTR Access JWT 검증, 단일 로그아웃, 호출자 트랜잭션에 참여하는 계정 일괄 폐기를 구현했다. 기존 auth_service와 라우터는 유지했다.
+- 실제 UTC와 60·120·240분 정책, UUID 세션 및 SHA-256 다이제스트를 사용한다. 쓰기 시 client→account→auth_session→refresh_token 순서로 잠그며 재사용은 폐기를 커밋한 뒤 일반 401을 반환한다.
+- 신규 격리 MySQL 8.0.46의 최종 테스트 9개가 통과했다. 두 독립 연결에서 토큰 조회 후 동시 회전을 시도해 성공 한 건, 401 한 건, 계열 폐기 커밋을 확인했다. 회전 실패 롤백, 만료 경계, 개별 만료 이후 재사용, 로그아웃, 일괄 폐기·재활성화, 엄격한 클레임 검증과 기존 로그인·내 계정 조회도 확인했다.
+- 테스트 스키마는 별도 이름으로 생성·보존했다. produce_dev 읽기 전용 확인은 account 2, client 1, setting 1, product 135, auction_price 150861, 인증 테이블 각 0행이다. 운영 스키마와 restore_test는 수정하지 않았다.
+- RTR 서비스는 로그인·권한 검사 라우터에 미연결이다. STEP 06-B에서 쿠키·CSRF·갱신·로그아웃을 연결한다. DB CHECK 8개, 폐기 사유 및 비활성 오류 우선순위 등 팀 검토 조건은 보류 상태를 유지한다.

@@ -1,8 +1,13 @@
 # main.py
 
+from types import UnionType
+from typing import Union, get_args, get_origin
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
+from pydantic import BaseModel
 from sqlalchemy import text
 
 from app.database import engine
@@ -29,14 +34,62 @@ app.include_router(statistics_router)
 app.include_router(dashboard_router)
 
 
+def _declared_field_path(annotation, location: tuple) -> str:
+    """Keep declared names and list indexes, excluding client-supplied keys."""
+    if not location:
+        return ""
+
+    part, *rest = location
+    origin = get_origin(annotation)
+    if origin in (Union, UnionType):
+        return max(
+            (_declared_field_path(option, location) for option in get_args(annotation)),
+            key=len,
+            default="",
+        )
+    if origin is list and isinstance(part, int) and part >= 0:
+        suffix = _declared_field_path(get_args(annotation)[0], tuple(rest))
+        return f"[{part}]{suffix}"
+
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        for name, field in annotation.model_fields.items():
+            if part in (name, field.alias, field.validation_alias) and isinstance(part, str):
+                return f".{part}" + _declared_field_path(field.annotation, tuple(rest))
+    return ""
+
+
+def _validation_field(request: Request, location: tuple) -> str:
+    route = request.scope.get("route")
+    if not isinstance(route, APIRoute) or len(location) < 2:
+        return "request"
+
+    source, name, *rest = location
+    if source not in ("body", "query", "path", "header", "cookie"):
+        return "request"
+
+    dependants = [route.dependant]
+    params = []
+    while dependants:
+        dependant = dependants.pop()
+        params.extend(getattr(dependant, f"{source}_params"))
+        dependants.extend(dependant.dependencies)
+    for param in params:
+        if name in (param.name, param.alias):
+            suffix = _declared_field_path(param.field_info.annotation, tuple(rest))
+            return f"{name}{suffix}"
+
+    if source == "body" and len(params) == 1:
+        path = _declared_field_path(params[0].field_info.annotation, (name, *rest))
+        return path.removeprefix(".") or "request"
+
+    return "request"
+
+
 @app.exception_handler(RequestValidationError)
-async def request_validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+async def request_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
     fields = {}
     for error in exc.errors():
-        location = error["loc"]
-        field = "request"
-        if len(location) >= 2 and location[0] == "body" and location[1] in ("login_id", "password"):
-            field = location[1]
+        field = "request" if error["type"] == "json_invalid" else _validation_field(request, error["loc"])
         fields[field] = (
             "필수 입력값입니다" if error["type"] == "missing" else "입력 형식을 확인해 주세요"
         )
