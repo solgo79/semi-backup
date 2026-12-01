@@ -1,2 +1,5 @@
 __pycache__/
-app/idpwd.txt
+idpwd.txt
+.vscode/
+.env
+tests/
