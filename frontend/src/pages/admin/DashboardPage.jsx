@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { getAlerts, getDashboard } from '../../api/admin'
 import { fmt, keyOf, nameOf } from '../../utils/format'
+import { ClientSalesChart, SalesChart } from './DashboardCharts'
 import './DashboardPage.css'
 
 const pct = (rate) => `${(rate * 100).toFixed(1)}%`
@@ -38,9 +39,19 @@ const ALERT_VIEW = {
 function DashboardPage() {
   const [data, setData] = useState(null)
   const [alerts, setAlerts] = useState(null)
+  const [unit, setUnit] = useState('week')
 
   useEffect(() => {
-    getDashboard().then(setData)
+    let ignore = false // 주별·월별을 빨리 바꿀 때 늦게 온 예전 응답은 버린다
+    getDashboard({ unit }).then((d) => {
+      if (!ignore) setData(d)
+    })
+    return () => {
+      ignore = true
+    }
+  }, [unit])
+
+  useEffect(() => {
     getAlerts().then(setAlerts)
   }, [])
 
@@ -95,6 +106,29 @@ function DashboardPage() {
         <Link className="btn" to="/admin/contracts">계약 초안 확인</Link>
         <Link className="btn" to="/admin/forecast">내일 구매량 보기</Link>
       </nav>
+      <div className="charts">
+        <section className="card">
+          <div className="chart-head">
+            <h2>분류별 판매 금액</h2>
+            {[['week', '주별'], ['month', '월별']].map(([u, label]) => (
+              <button
+                key={u}
+                type="button"
+                className={u === unit ? 'btn btn-primary' : 'btn'}
+                aria-pressed={u === unit}
+                onClick={() => setUnit(u)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <SalesChart sales={data.sales} />
+        </section>
+        <section className="card">
+          <h2>거래처별 매출</h2>
+          <ClientSalesChart clients={data.clients} />
+        </section>
+      </div>
     </div>
   )
 }

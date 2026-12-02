@@ -1,4 +1,4 @@
-import { dashboardSummary, fixedAlerts, lots, pendingQty, products } from '../mocks/adminData'
+import { clientShares, dashboardSummary, fixedAlerts, lots, pendingQty, products, weeklySales } from '../mocks/adminData'
 import { keyOf } from '../utils/format'
 
 const TODAY = '2026-10-30' // 기준 날짜 (가짜)
@@ -159,11 +159,24 @@ export async function getAlerts(type = '') {
   return type ? all.filter((a) => a.type === type) : all
 }
 
-// API 40번 (sales·clients 는 9-3 단계에서 채운다)
-export async function getDashboard() {
+// shortcut: 주를 월요일이 속한 달에 통째로 넣는다 (두 달에 걸친 주도 나누지 않음). 실제 API는 날짜별로 합친다
+const byMonth = (rows) => {
+  const months = new Map()
+  for (const r of rows) {
+    const period = `${r.period.slice(0, 8)}01`
+    const key = `${period}|${r.key}`
+    const prev = months.get(key) ?? { period, key: r.key, sold_qty: 0, sales_amount: 0 }
+    months.set(key, { ...prev, sold_qty: prev.sold_qty + r.sold_qty, sales_amount: prev.sales_amount + r.sales_amount })
+  }
+  return [...months.values()]
+}
+
+// API 40번 (기간은 가짜 데이터 전체, group=category 만)
+export async function getDashboard({ unit = 'week' } = {}) {
+  const total = weeklySales.reduce((sum, r) => sum + r.sales_amount, 0)
   return {
     summary: { ...dashboardSummary, expiring_lots: expiringLots().length },
-    sales: [],
-    clients: [],
+    sales: unit === 'month' ? byMonth(weeklySales) : weeklySales,
+    clients: clientShares.map(({ share, ...c }) => ({ ...c, sales_amount: Math.round(total * share) })),
   }
 }

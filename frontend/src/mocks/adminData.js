@@ -46,3 +46,21 @@ export const fixedAlerts = [
   { type: 'contract', contract_id: 'CT-20261102-CL003', client_name: '그린푸드', start_date: '2026-11-02' },
   { type: 'forecast', client_id: 'CL-003', client_name: '그린푸드', record_days: 3 },
 ]
+
+// API 40번 sales 모양의 주별 판매 (가짜). 08-03(월)부터 10-26(월)까지 13주, 분류마다 주 매출 기준값에서 ±20% 흔든다
+// 기준값 합은 주 2,390만 원 ≈ 요약 카드 '어제 매출' 348만 원 × 주 6~7일
+const CATEGORY_WEEK = { 채소: [8800000, 1800], 나물: [2200000, 5000], 과일: [7000000, 4500], 버섯: [1500000, 3500], 서류: [4400000, 2500] } // [주 매출 기준(원), 원/kg]
+export const weeklySales = Array.from({ length: 13 }, (_, i) => {
+  const monday = new Date(Date.UTC(2026, 7, 3 + i * 7)).toISOString().slice(0, 10)
+  return Object.entries(CATEGORY_WEEK).map(([key, [base, price]], k) => {
+    const amount = Math.round((base * (1 + 0.2 * Math.sin(i / 2 + k))) / 1000) * 1000
+    return { period: monday, key, sold_qty: Math.round(amount / price), sales_amount: amount }
+  })
+}).flat()
+
+// 거래처별 매출 비율 (가짜). 그린푸드는 10-27 에 등록해서 아주 적다
+export const clientShares = [
+  { client_id: 'CL-001', name: '싱싱마트', share: 0.55 },
+  { client_id: 'CL-002', name: '한빛식자재', share: 0.44 },
+  { client_id: 'CL-003', name: '그린푸드', share: 0.01 },
+]
