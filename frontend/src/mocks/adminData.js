@@ -58,9 +58,9 @@ export const weeklySales = Array.from({ length: 13 }, (_, i) => {
   })
 }).flat()
 
-// 거래처별 매출 비율 (가짜). 그린푸드는 10-27 에 등록해서 아주 적다
+// 거래처마다 분류별 몫 (가짜). 분류마다 두 거래처 합이 1 이라 거래처별 합 = 분류별 합 (API 40)
+// 그린푸드는 10-27 에 등록해 출고가 없어서 뺀다 (출고 없는 거래처는 API 응답에 안 나옴)
 export const clientShares = [
-  { client_id: 'CL-001', name: '싱싱마트', share: 0.55 },
-  { client_id: 'CL-002', name: '한빛식자재', share: 0.44 },
-  { client_id: 'CL-003', name: '그린푸드', share: 0.01 },
+  { client_id: 'CL-001', name: '싱싱마트', share: { 채소: 0.45, 나물: 0.7, 과일: 0.6, 버섯: 0.35, 서류: 0.55 } },
+  { client_id: 'CL-002', name: '한빛식자재', share: { 채소: 0.55, 나물: 0.3, 과일: 0.4, 버섯: 0.65, 서류: 0.45 } },
 ]

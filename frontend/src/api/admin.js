@@ -165,23 +165,43 @@ export async function getAlerts(type = '') {
 }
 
 // shortcut: 주를 월요일이 속한 달에 통째로 넣는다 (두 달에 걸친 주도 나누지 않음). 실제 API는 날짜별로 합친다
-const byMonth = (rows) => {
-  const months = new Map()
+const toMonth = (period) => `${period.slice(0, 8)}01`
+
+// 기간·key 가 같은 줄을 합친다 (월별로 묶을 때, 거래처별로 묶을 때)
+const sumRows = (rows, periodOf = (p) => p) => {
+  const out = new Map()
   for (const r of rows) {
-    const period = `${r.period.slice(0, 8)}01`
-    const key = `${period}|${r.key}`
-    const prev = months.get(key) ?? { period, key: r.key, sold_qty: 0, sales_amount: 0 }
-    months.set(key, { ...prev, sold_qty: prev.sold_qty + r.sold_qty, sales_amount: prev.sales_amount + r.sales_amount })
+    const period = periodOf(r.period)
+    const id = `${period}|${r.key}`
+    const prev = out.get(id) ?? { ...r, period, sold_qty: 0, sales_amount: 0 }
+    out.set(id, { ...prev, sold_qty: prev.sold_qty + r.sold_qty, sales_amount: prev.sales_amount + r.sales_amount })
   }
-  return [...months.values()]
+  return [...out.values()]
 }
 
-// API 40번 (기간은 가짜 데이터 전체, group=category 만)
-export async function getDashboard({ unit = 'week' } = {}) {
-  const total = weeklySales.reduce((sum, r) => sum + r.sales_amount, 0)
+// API 40번 (기간은 가짜 데이터 전체, group 은 category·client)
+export async function getDashboard({ unit = 'week', group = 'category', clientId = '' } = {}) {
+  const picked = clientShares.filter((c) => !clientId || c.client_id === clientId)
+  if (clientId && !picked.length) throw new Error('거래처를 찾을 수 없습니다') // 실제 API 는 404
+  // 거래처가 걸리면 분류별 판매를 거래처 몫으로 나눈다 (가짜 판매에 거래처 열이 없어서)
+  const rows =
+    clientId || group === 'client'
+      ? picked.flatMap((c) =>
+          weeklySales.map((r) => ({
+            ...r,
+            ...(group === 'client' && { key: c.client_id, name: c.name }),
+            sold_qty: Math.round(r.sold_qty * c.share[r.key]),
+            sales_amount: Math.round(r.sales_amount * c.share[r.key]),
+          })),
+        )
+      : weeklySales
   return {
     summary: { ...dashboardSummary, expiring_lots: expiringLots().length },
-    sales: unit === 'month' ? byMonth(weeklySales) : weeklySales,
-    clients: clientShares.map(({ share, ...c }) => ({ ...c, sales_amount: Math.round(total * share) })),
+    sales: sumRows(rows, unit === 'month' ? toMonth : undefined),
+    clients: clientShares.map(({ client_id, name, share }) => ({
+      client_id,
+      name,
+      sales_amount: weeklySales.reduce((sum, r) => sum + Math.round(r.sales_amount * share[r.key]), 0),
+    })),
   }
 }
