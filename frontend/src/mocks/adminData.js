@@ -27,3 +27,22 @@ export const lots = [
 
 // 출고 전(접수) 주문 수량 합계, 키는 'item_code-kind_code'
 export const pendingQty = { '253-00': 40, '226-00': 30, '151-00': 120, '152-01': 80 }
+
+// API 40번 요약 카드 (화면설계서 SCR-04 예시 값). expiring_lots 는 api 에서 로트로 센다
+export const dashboardSummary = {
+  yesterday_sales: 3482000,
+  yesterday_ship_count: 18,
+  month_discard_loss: 412300,
+  month_discard_lots: 23,
+  pending_orders: 12,
+  short_orders: 1,
+}
+
+// API 35번 중 로트로 계산할 수 없는 알림 (계약·거래처 가짜 데이터가 아직 없어서 고정)
+export const fixedAlerts = [
+  { type: 'price', contract_id: 'CT-20261019-CL001', client_name: '싱싱마트', item_code: '242', kind_code: '00', item_name: '풋고추', kind_name: '풋고추(녹광 등)', valid_from: '2026-10-19', unit_price: 6280, recent3_price: 5900, margin_now: 0.0644 },
+  { type: 'contract', contract_id: 'CT-20261102-CL001', client_name: '싱싱마트', start_date: '2026-11-02' },
+  { type: 'contract', contract_id: 'CT-20261102-CL002', client_name: '한빛식자재', start_date: '2026-11-02' },
+  { type: 'contract', contract_id: 'CT-20261102-CL003', client_name: '그린푸드', start_date: '2026-11-02' },
+  { type: 'forecast', client_id: 'CL-003', client_name: '그린푸드', record_days: 3 },
+]

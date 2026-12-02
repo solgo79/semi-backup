@@ -1,4 +1,4 @@
-import { lots, pendingQty, products } from '../mocks/adminData'
+import { dashboardSummary, fixedAlerts, lots, pendingQty, products } from '../mocks/adminData'
 import { keyOf } from '../utils/format'
 
 const TODAY = '2026-10-30' // 기준 날짜 (가짜)
@@ -91,7 +91,7 @@ const addDays = (date, n) => {
 }
 
 // API 26번
-// shortcut: 서버가 할 CSV 검사를 브라우저에서 흉내 낸다 (따옴표 든 칸은 못 읽음). axios 로 바꿀 때 통째로 지운다
+// shortcut: 서버가 할 CSV 검사를 브라우저에서 흉내 낸다 (따옴표 든 칸은 못 읽음). axios 로 바꿀 때 지우되, 같은 낙찰 줄 검사는 서버에 없으니 화면(LotsTab)으로 옮긴다
 export async function uploadLots(file) {
   const lines = (await file.text()).trim().split(/\r?\n/).slice(1) // 첫 줄은 제목
   if (lines.length === 0) throw new Error('입고할 줄이 없습니다')
@@ -135,4 +135,35 @@ export async function uploadLots(file) {
     return lot_id
   })
   return { saved: lotIds.length, lot_ids: lotIds }
+}
+
+const itemOf = ({ item_code, kind_code, item_name, kind_name }) => ({ item_code, kind_code, item_name, kind_name })
+// 소비기한이 0~2일 남고 남은 양이 있는 로트
+const expiringLots = () =>
+  lots.filter((l) => l.current_qty > 0 && l.expire_date >= TODAY && daysLeft(l.expire_date) <= 2)
+
+// API 35번 (type 을 비우면 다섯 종류 모두)
+export async function getAlerts(type = '') {
+  const expiry = expiringLots().map((l) => ({
+    type: 'expiry',
+    lot_id: l.lot_id,
+    ...itemOf(productOf(l)),
+    expire_date: l.expire_date,
+    days_left: daysLeft(l.expire_date),
+    current_qty: l.current_qty,
+  }))
+  const stock = (await getInventory())
+    .filter((r) => r.pending_qty > r.stock_qty)
+    .map((r) => ({ type: 'stock', ...itemOf(r), available_qty: r.stock_qty, need_qty: r.pending_qty - r.stock_qty }))
+  const all = [...expiry, ...stock, ...fixedAlerts]
+  return type ? all.filter((a) => a.type === type) : all
+}
+
+// API 40번 (sales·clients 는 9-3 단계에서 채운다)
+export async function getDashboard() {
+  return {
+    summary: { ...dashboardSummary, expiring_lots: expiringLots().length },
+    sales: [],
+    clients: [],
+  }
 }
