@@ -17,6 +17,9 @@
   --chart-3: #00b894;
   --chart-4: #f2a600;
   --chart-5: #ee7fac;
+  /* 차트 거래처 색 (분류 색과 안 겹치게, 밝기 차이가 커서 색약도 구분됨) */
+  --chart-6: #7a5af8;
+  --chart-7: #37474f;
 
   /* 글꼴 */
   --font-base: 'Noto Sans KR', system-ui, sans-serif;
