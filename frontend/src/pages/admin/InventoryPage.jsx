@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getInventory, getInventoryLots } from '../../api/admin'
 import { CATEGORIES, fmt, keyOf, nameOf } from '../../utils/format'
+import LotsTab from './LotsTab'
 import './InventoryPage.css'
 
 const STOCK_FILTERS = {
@@ -17,10 +18,12 @@ function InventoryPage() {
   const [stockFilter, setStockFilter] = useState('전체')
   const [selected, setSelected] = useState(null) // 누른 품종 행
   const [lots, setLots] = useState([])
+  const [tab, setTab] = useState('품종별 재고')
 
+  // 입고 로트 탭에서 고친 내용이 보이게, 이 탭으로 올 때마다 다시 받는다
   useEffect(() => {
-    getInventory().then(setRows)
-  }, [])
+    if (tab === '품종별 재고') getInventory().then(setRows)
+  }, [tab])
 
   useEffect(() => {
     if (!selected) return
@@ -45,6 +48,28 @@ function InventoryPage() {
   return (
     <div>
       <h1>재고·입고</h1>
+
+      <div className="tabs">
+        {['품종별 재고', '입고 로트'].map((t) => (
+          <button
+            key={t}
+            type="button"
+            className={t === tab ? 'tab is-active' : 'tab'}
+            aria-pressed={t === tab}
+            onClick={() => {
+              setTab(t)
+              setSelected(null)
+            }}
+          >
+            {t}
+          </button>
+        ))}
+      </div>
+
+      {tab === '입고 로트' ? (
+        <LotsTab />
+      ) : (
+        <>
 
       <div className="inventory-filters">
         {CATEGORIES.map((c) => (
@@ -163,6 +188,8 @@ function InventoryPage() {
             </table>
           )}
         </section>
+      )}
+        </>
       )}
     </div>
   )
