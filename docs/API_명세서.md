@@ -34,11 +34,11 @@ Nov 27, 2026 · @김진욱
 
 | HTTP | code | 언제 |
 | --- | --- | --- |
-| 400 | `NO_CONTRACT`, `NOT_IN_CONTRACT`, `SALES_STOPPED`, `DUPLICATE_ITEM`, `CSV_INVALID`, `BAD_DATE` | 업무 규칙에 맞지 않음 |
+| 400 | `NO_CONTRACT`, `NOT_IN_CONTRACT`, `SALES_STOPPED`, `DUPLICATE_ITEM`, `CSV_INVALID`, `BAD_DATE`, `BAD_REQUEST` | 업무 규칙에 맞지 않음. `NOT_IN_CONTRACT`는 계약 줄 추가·재개 때 판매 불가·경락가 없는 품종에도 씁니다. `BAD_REQUEST`는 요청 값끼리 맞지 않을 때입니다 (20번 가격과 중단을 같이 보냄 등) |
 | 401 | `INVALID_CREDENTIALS`, `UNAUTHORIZED` | 로그인 실패(사용 중지 거래처 포함) / 액세스 토큰 없음·서명 오류·만료·용도 다름, 리프레시 토큰 없음·모름·만료·폐기·재사용, 세션 만료·폐기 |
 | 403 | `FORBIDDEN`, `ACCOUNT_INACTIVE`, `CSRF_FAILED` | user가 admin API 호출(반대도), 사용 중지 거래처의 토큰 사용·갱신, Origin·CSRF 헤더 확인 실패(1·44·45번, 새 코드 제안) |
 | 404 | `NOT_FOUND` | 없거나 다른 거래처 것 |
-| 409 | `ORDER_STATE`, `CONTRACT_STATE`, `CONTRACT_OVERLAP`, `INSUFFICIENT_STOCK`, `LOGIN_ID_EXISTS` | 지금 상태에서 할 수 없음 (출고된 주문 취소, 재고가 모자란 출고 등) |
+| 409 | `ORDER_STATE`, `CONTRACT_STATE`, `CONTRACT_OVERLAP`, `INSUFFICIENT_STOCK`, `LOGIN_ID_EXISTS`, `LOT_DUPLICATE` | 지금 상태에서 할 수 없음 (출고된 주문 취소, 재고가 모자란 출고 등) |
 | 422 | `VALIDATION_ERROR` | 입력 형식 오류 (수량에 글자·소수, 날짜 형식) |
 
 인증 401의 메시지는 하나입니다: `"인증이 만료되었거나 유효하지 않습니다. 다시 로그인해 주세요."` 리프레시 토큰 재사용도 같은 401이고, 재사용이었다는 것은 세션의 폐기 사유에만 남깁니다.
@@ -66,15 +66,15 @@ API는 45개입니다 (42·43번은 박솔원 명세에서 보충, 44·45번은 
 | 15 | 기준 날짜 정하기·하루 넘기기 | PUT | `/api/admin/settings/base-date` | 날짜 | 새 날짜, 새로 만든 초안·폐기 건수 | admin | 38, 14, 24 | 미정 |
 | 16 | 계약 목록 | GET | `/api/admin/contracts` | 거래처, 상태, 날짜 | 계약 목록 | admin | 12, 14 | 소수민 |
 | 17 | 계약 상세 (추천 근거 포함) | GET | `/api/admin/contracts/{contract_id}` | 없음 | 계약, 품종별 P7·P̂2·완충분·추천가·계약가 | admin | 11, 12 | 소수민 |
-| 18 | 초안 고치기 | PATCH | `/api/admin/contracts/{contract_id}/lines` | 품종별 계약가 또는 빼기 | 바뀐 줄 | admin | 12 | 소수민 |
+| 18 | 초안 고치기 | PATCH | `/api/admin/contracts/{contract_id}/lines` | 품종별 계약가, 빼기 또는 추가 | 바뀐 줄 | admin | 12 | 소수민 |
 | 19 | 계약 확정 | POST | `/api/admin/contracts/{contract_id}/confirm` | 없음 | 확정한 계약 | admin | 12 | 소수민 |
-| 20 | 기간 중 수정·판매 중단 | POST | `/api/admin/contracts/{contract_id}/changes` | 품종, 새 계약가 또는 중단, 사유 | 추가한 줄 | admin | 13 | 소수민 |
-| 21 | 모든 계약에 품종 추가 | POST | `/api/admin/contracts/current/items` | 품종, 사유 | 거래처별 추가한 줄 | admin | 13 | 소수민 |
+| 20 | 기간 중 수정·판매 중단·재개 | POST | `/api/admin/contracts/{contract_id}/changes` | 품종, 새 계약가 또는 중단, 사유 | 추가한 줄 | admin | 13 | 소수민 |
+| 21 | 모든 계약에 품종 추가·재개 | POST | `/api/admin/contracts/current/items` | 품종, 사유 | 거래처별 추가·재개한 줄, 건너뛴 계약 | admin | 13 | 소수민 |
 | 22 | 주문 목록 (전체) | GET | `/api/admin/orders` | 기간, 거래처, 상태 | 주문 목록, 재고 부족 표시 | admin | 15, 17 | 박솔원 |
 | 23 | 주문 상세 (admin) | GET | `/api/admin/orders/{order_id}` | 없음 | 주문 줄, 줄별 차감할 입고 건 미리보기, 모자란 양 | admin | 16, 17 | 박솔원 |
 | 24 | 출고 | POST | `/api/admin/orders/{order_id}/ship` | 없음 | 출고일, 품종별로 줄인 입고 건 | admin | 16, 23 | 박솔원 |
 | 25 | 주문 취소 (admin) | POST | `/api/admin/orders/{order_id}/cancel` | 없음 | 바뀐 상태 | admin | 07 | 박솔원 |
-| 26 | 입고 등록 (낙찰 내역 CSV) | POST | `/api/admin/lots/upload` | CSV 파일 | 저장 건수, 오류 줄 | admin | 18, 19, 20 | 소수민 |
+| 26 | 입고 등록 (낙찰 내역 CSV) | POST | `/api/admin/lots/upload` | CSV 파일, `confirm` | 저장 건수, 오류 줄, 이미 입고된 것과 같은 줄 | admin | 18, 19, 20 | 소수민 |
 | 27 | 입고 건 목록 | GET | `/api/admin/lots` | 품종, 입고 기간, 남은 것만 | 입고 건 목록 | admin | 20 | 소수민 |
 | 28 | 소비기한 고치기 | PATCH | `/api/admin/lots/{lot_id}` | 소비기한 | 바뀐 입고 건 | admin | 19 | 소수민 |
 | 29 | 품종별 재고 | GET | `/api/admin/inventory` | 분류, 검색어 | 품종별 총 재고·출고 전 주문·쓸 수 있는 재고·임박 양 | admin | 21 | 소수민 |
@@ -100,7 +100,7 @@ API는 45개입니다 (42·43번은 박솔원 명세에서 보충, 44·45번은 
 | # | 기능 | 메서드 | URL | 요청 값 | 응답 값 | 권한 | REQ | 담당 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 42 | 경락가 이력 | GET | `/api/admin/products/{item_code}/{kind_code}/prices` | 기간 | 날짜별 경락가, 오늘 기준 P7·최근 3일 평균 | admin | 11, 31 | 소수민 |
-| 43 | 계약 추가 후보 | GET | `/api/admin/contracts/{contract_id}/candidates` | 없음 | 판매 가능한데 계약에 없는 품종과 오늘 기준 추천가 | admin | 12, 13 | 소수민 |
+| 43 | 계약 추가 후보 | GET | `/api/admin/contracts/{contract_id}/candidates` | 없음 | 판매 가능한데 이 계약에서 판매 중이 아닌 품종(없음·중단)과 오늘 기준 추천가 | admin | 12, 13 | 소수민 |
 
 RTR(REQ-48, 리프레시 토큰 순환) API. 2026-12-01 도입 확정:
 
@@ -278,11 +278,14 @@ X-CSRF-Protection: 1
 ```json
 { "lines": [
     { "item_code": "151", "kind_code": "00", "unit_price": 3950 },
-    { "item_code": "152", "kind_code": "01", "remove": true } ] }
+    { "item_code": "152", "kind_code": "01", "remove": true },
+    { "item_code": "411", "kind_code": "05", "add": true } ] }
 ```
 
 - 초안에만 쓸 수 있습니다. 확정된 계약이면 409입니다.
 - `remove: true`인 줄은 지웁니다. 초안은 아직 주문에 쓰이지 않아 기록을 남길 필요가 없습니다.
+- `add: true`는 초안에 없는 품종을 넣습니다 (2026-12-02). 실수로 뺀 품종을 되돌리거나 43번 후보에서 고른 품종을 넣을 때 씁니다. `valid_from`은 계약 시작일이고, 추천 근거는 20번 품종 추가와 같은 방법으로 오늘 기준으로 계산합니다. `unit_price`를 비우면 추천가를 씁니다.
+  - 판매 가능하지 않거나 경락가가 없으면 400 `NOT_IN_CONTRACT`, 이미 초안에 있는 품종이면 400 `DUPLICATE_ITEM`입니다.
 - `unit_price`는 0보다 커야 합니다. 추천가보다 낮아도 막지 않습니다. admin이 정하는 값이기 때문입니다.
 
 ### 19. 계약 확정 `POST /api/admin/contracts/{contract_id}/confirm`
@@ -298,6 +301,8 @@ X-CSRF-Protection: 1
 { "item_code": "151", "kind_code": "00", "unit_price": 4400, "reason": "시세 상승 반영" }
 // 판매 중단
 { "item_code": "152", "kind_code": "01", "is_active": 0, "reason": "출하 종료" }
+// 판매 재개 (중단한 품종, unit_price를 비우면 오늘 추천가)
+{ "item_code": "152", "kind_code": "01", "reason": "출하 재개" }
 ```
 
 - 확정 계약에만 쓸 수 있고, 오늘이 계약 기간 안이어야 합니다. 아니면 409입니다.
@@ -305,6 +310,12 @@ X-CSRF-Protection: 1
 - 판매 중단 줄도 `unit_price`는 직전 값을 복사합니다 (NOT NULL, CHECK 때문).
 - 같은 품종에 오늘 날짜 줄이 이미 있으면 그 줄을 고칩니다 (PK가 같아서).
 - 계약에 없는 품종이면 추가합니다. 이때는 서버가 오늘 기준으로 추천가를 계산하고, `unit_price`를 비우면 추천가를 씁니다.
+- **판단 기준은 "오늘 이 계약에서 판매 중인가" 하나입니다 (2026-12-02, 20·21·43번 공통).** 등록한 적이 있는지는 보지 않습니다.
+  - 판매 중: 가격 변경 또는 중단. 가격 변경에는 `unit_price`가 필요합니다 (없으면 400 `BAD_REQUEST`).
+  - 판매 중단: 중단이 아닌 요청이면 **재개**합니다. `valid_from = 오늘`, `is_active = 1`인 새 줄을 더하고, 추천 근거(`recent_price`\~`suggested_price`, `volatile`)는 오늘 기준으로 다시 계산합니다. 그사이 시세가 바뀌었을 수 있어서 중단 전 값을 복사하지 않습니다. `unit_price`를 비우면 추천가를 씁니다. 같은 날 중단했다가 재개하면 그날 줄을 덮어씁니다.
+  - 계약에 없음: 추가.
+  - 추가·재개는 43번과 같은 판매 가능 검사를 합니다. 판매 가능하지 않거나 경락가가 없으면 400 `NOT_IN_CONTRACT`입니다.
+- 가격과 `is_active: 0`을 같이 보내면 400 `BAD_REQUEST`, 계약에 없는 품종을 중단하면 400 `NOT_IN_CONTRACT`, 오늘보다 뒤에 적용되는 줄만 있는 품종이면 409 `CONTRACT_STATE`입니다.
 - `reason`은 필수입니다. 이미 접수된 주문은 접수 때 가격 그대로입니다.
 
 ### 21. 모든 계약에 품종 추가 `POST /api/admin/contracts/current/items`
@@ -314,13 +325,15 @@ X-CSRF-Protection: 1
 { "item_code": "411", "kind_code": "05", "reason": "출하 시작" }
 
 // 응답 201
-{ "added": [ { "contract_id": "CT-20261019-CL001", "unit_price": 5390 },
-             { "contract_id": "CT-20261019-CL002", "unit_price": 5180 } ],
-  "skipped": [] }
+{ "added": [ { "contract_id": "CT-20261019-CL001", "unit_price": 5390, "resumed": false },
+             { "contract_id": "CT-20261019-CL002", "unit_price": 5180, "resumed": true } ],
+  "skipped": [ { "contract_id": "CT-20261019-CL003", "reason": "이미 판매 중" } ] }
 ```
 
-- 오늘 유효한 확정 계약 전부(사용 중인 거래처)에 20번의 '품종 추가'를 한 번에 합니다. 계약가는 거래처별 추천가입니다.
-- 이미 그 품종이 있는 계약은 건너뛰고 `skipped`에 넣습니다.
+- 오늘 유효한 확정 계약 전부(사용 중인 거래처)에 20번의 '품종 추가'·'재개'를 한 번에 합니다. 계약가는 거래처별 추천가입니다.
+- 계약마다 20번과 같은 기준으로 판단합니다 (2026-12-02): 오늘 **판매 중인 계약만** 건너뛰고 `skipped`에 이유와 함께 넣습니다. 중단된 계약은 재개(`resumed: true`), 없는 계약은 추가(`resumed: false`)합니다.
+- 품종이 판매 가능하지 않거나 경락가가 없으면 400 `NOT_IN_CONTRACT`입니다. 한 트랜잭션이라 한 계약이라도 실패하면 모두 되돌립니다.
+- 이미 만들어 둔 다음 기간 초안에는 넣지 않습니다. 필요하면 18번 `add`로 넣습니다.
 
 ### 42. 경락가 이력 `GET /api/admin/products/{item_code}/{kind_code}/prices?from=2026-10-01&to=2026-10-30`
 
@@ -340,11 +353,12 @@ X-CSRF-Protection: 1
 ```json
 [ { "item_code": "411", "kind_code": "05", "item_name": "사과", "kind_name": "부사",
     "recent_price": 4000, "pred_price": 4100, "buffer_rate": 0.08,
-    "suggested_price": 5390, "volatile": 0 } ]
+    "suggested_price": 5390, "volatile": 0, "stopped": false } ]
 ```
 
-- 오늘 판매 가능한 품종(소비기한 안 재고가 있거나 최근 7일 안에 경락가가 있음. 7일 넘게 가격이 없고 재고도 없는 품종은 빠짐, ERD v2.3) 중 이 계약에 판매 중인 줄이 없는 품종입니다.
-- 추천가는 이 계약 거래처의 수익률로 계산합니다. 고른 품종은 20번(한 계약)이나 21번(모든 계약)으로 추가합니다.
+- 오늘 판매 가능한 품종(소비기한 안 재고가 있거나 최근 7일 안에 경락가가 있음. 7일 넘게 가격이 없고 재고도 없는 품종은 빠짐, ERD v2.3) 중 이 계약에 판매 중인 줄이 없는 품종입니다. 판매 중단한 품종도 들어가고 `stopped: true`로 표시합니다 (화면에서 '재개'로 보여 줌).
+- 추천가는 이 계약 거래처의 수익률로 계산합니다.
+- 고른 품종을 넣는 곳 (2026-12-02): 초안이면 18번 `add`, 기간 안 확정 계약이면 20번(한 계약)이나 21번(모든 계약)입니다. 확정했지만 기간 밖인 계약은 넣을 곳이 없어 409 `CONTRACT_STATE`입니다.
 - 경락가가 한 번도 없는 품종은 추천가를 만들 수 없어 넣지 않습니다.
 
 ## 주문·출고
@@ -444,7 +458,7 @@ X-CSRF-Protection: 1
 
 ### 26. 입고 등록 `POST /api/admin/lots/upload`
 
-`multipart/form-data`로 `file`(CSV, UTF-8) 하나를 보냅니다.
+`multipart/form-data`로 `file`(CSV, UTF-8) 하나를 보냅니다. 같은 줄 확인 뒤 다시 보낼 때는 `POST /api/admin/lots/upload?confirm=true`입니다.
 
 ```csv
 item_code,kind_code,auction_date,in_qty,in_price
@@ -457,15 +471,20 @@ item_code,kind_code,auction_date,in_qty,in_price
 { "saved": 2, "lot_ids": ["LOT-20261030-000001", "LOT-20261030-000002"] }
 
 // 응답 400: 한 줄이라도 틀리면 파일 전체를 저장하지 않음
-{ "detail": "CSV에 오류가 있습니다",
-  "errors": [ { "row": 3, "message": "없는 품종 코드 (999/00)" } ] }
+{ "detail": { "code": "CSV_INVALID", "message": "CSV에 오류가 있습니다",
+              "errors": [ { "row": 3, "message": "없는 품종 코드 (999/00)" } ] } }
+
+// 응답 409: 이미 입고된 건과 같은 줄이 있음 (confirm=true 가 없을 때만). 아무것도 저장하지 않음
+{ "detail": { "code": "LOT_DUPLICATE", "message": "이미 입고된 것과 같은 줄이 있습니다",
+              "duplicates": [ { "row": 2, "lot_id": "LOT-20261030-000001" } ] } }
 ```
 
 - 서버가 채우는 값 (REQ-19):
   - `expire_date` = `auction_date` + 품종의 `shelf_days` (경매 당일 입고라 입고일 칸은 따로 두지 않음)
   - `total_amount` = `in_qty` × `in_price`
   - `current_qty` = `in_qty`
-- 같은 품종도 줄마다 입고 건을 따로 만듭니다 (REQ-20).
+- 같은 품종도 줄마다 입고 건을 따로 만듭니다 (REQ-20). 파일 안에 똑같은 줄이 여러 개여도 막지 않습니다. 경매는 출하자별로 따로 사서, 같은 날 같은 양·같은 값 낙찰이 실제로 생깁니다.
+- 같은 낙찰 확인 (2026-12-02): 품종·경매일·입고량·낙찰가 네 값이 모두 같은 입고 건이 이미 있으면, 같은 파일을 또 올렸을 수 있으므로 409 `LOT_DUPLICATE`로 그 줄 번호와 기존 `lot_id`를 돌려줍니다. 화면은 "그래도 올릴까요?"를 묻고, 사용자가 올리기를 고르면 `confirm=true`로 다시 보내 저장합니다. 400 검사를 먼저 하고, 400 오류가 없을 때만 이 확인을 합니다. DB UNIQUE는 두지 않습니다(진짜 같은 낙찰도 넣을 수 있어야 해서). 경매 번호 열을 받으면 더 정확하지만 CSV·ERD가 바뀌어 하지 않습니다.
 - 검사: 품종이 `product`에 있음, `in_qty`·`in_price`는 1 이상 정수, 날짜 형식, 경매일은 오늘 이전. 나중에 소비기한 일수를 바꿔도 이미 저장한 입고 건 날짜는 바꾸지 않습니다.
 
 ### 27·28. 입고 건 목록·소비기한 고치기
@@ -630,7 +649,7 @@ CL-001,2024-03-04,151,00,110,3900
 
 ## 정해야 할 것
 
-API를 정하다 보니 ERD에 없는 것 1개와 정하지 않은 규칙 7개가 나왔습니다. 1번은 정했고(11-27, ERD v2.3), 2번은 개발 전에 정해야 합니다. 8번은 12-01 RTR 명세로 정했고, 9~11번은 12-01 소수민 전달사항에서 나왔습니다(10·11번은 12-01 제안대로 정함). 나머지는 제안대로 가되 담당자가 확인합니다. 개발 DB는 각자 PC의 MySQL 8에 같은 스키마를 만들기로 정했습니다. 계정 테이블은 하나로 합치기로 정해서(ERD v2.2) 아이디 겹침 문제는 없어졌습니다.
+API를 정하다 보니 ERD에 없는 것 1개와 정하지 않은 규칙 7개가 나왔습니다. 1번은 정했고(11-27, ERD v2.3), 2번은 개발 전에 정해야 합니다. 8번은 12-01 RTR 명세로 정했고, 9~11번은 12-01 소수민 전달사항에서 나왔습니다(10·11번은 12-01 제안대로 정함). 12번은 12-02 소수민 확인으로 정했습니다. 나머지는 제안대로 가되 담당자가 확인합니다. 개발 DB는 각자 PC의 MySQL 8에 같은 스키마를 만들기로 정했습니다. 계정 테이블은 하나로 합치기로 정해서(ERD v2.2) 아이디 겹침 문제는 없어졌습니다.
 
 | # | 정할 것 | 제안 | 확인할 사람 |
 | --- | --- | --- | --- |
@@ -645,6 +664,7 @@ API를 정하다 보니 ERD에 없는 것 1개와 정하지 않은 규칙 7개�
 | 9 | RTR 세부 | CHECK 제약, 폐기 사유 4개, 쿠키·CSRF 값, 새 오류 코드 `CSRF_FAILED`, 비활성 거래처 토큰은 403 `ACCOUNT_INACTIVE` 우선, 보존 7일·하루 한 번 정리(선택)는 소수민 제안대로 적었습니다. 팀 검토 뒤 확정합니다. 프론트 배포 주소가 정해지면 쿠키·CSRF를 다시 확인합니다 | 팀 |
 | 10 | 과거 주문 기록(34번)이 `daily_sales`를 바꾸나 | 정함(12-01): 바꾸지 않습니다. 34번은 주문 테이블에만 넣고, 가상 데이터 기간의 `daily_sales`는 `일별_판매폐기.csv`로 따로 적재합니다. ERD 11절도 이렇게 고쳤습니다 | 소수민, 이원효 |
 | 11 | 계약 초안을 만드는 날 (REQ-14 vs 15번) | 정함(12-01): 다음 계약 시작 3일★ 전입니다. 11-02 시작이면 10-30(시연 첫날)에 초안을 만듭니다. 예전 REQ-14의 "계약이 끝나기 3일 전"(10-29)은 요구사항 정의서·`가격계약_근거.md`에서 고쳤습니다 | 팀 |
+| 12 | 계약 줄 추가 기준이 20·21·43번마다 다름 (12-02 소수민 확인: 43은 '판매 중 아님', 20은 중단 품종 409, 21은 '있으면 건너뜀') | 정함(12-02): "오늘 판매 중인가" 하나로 통일. 중단 품종은 20·21로 재개(추천가 다시 계산), 초안은 18번 `add`로 추가, 20·21·18 추가·재개도 판매 가능 검사. API 20 구현(PR #30)의 재추가 409는 재개로 바꿔야 함 | 소수민 |
 
 다음 단계: 화면 설계서와 맞춰 보고, 백엔드는 FastAPI `/docs` 자동 문서가 이 표와 같은지 확인합니다 (산출물 가이드 작성 팁).
 
