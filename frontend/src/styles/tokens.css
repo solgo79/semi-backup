@@ -11,6 +11,12 @@
   --color-up: #d32f2f;    /* 가격 상승 */
   --color-down: #1565c0;  /* 가격 하락 */
   --color-on-primary: #ffffff;  /* primary 배경 위 글자 */
+  /* 차트 분류 색 (순서 고정: 채소·나물·과일·버섯·서류). 색약 구분 검사 통과한 조합 */
+  --chart-1: #257de0;
+  --chart-2: #f47230;
+  --chart-3: #00b894;
+  --chart-4: #f2a600;
+  --chart-5: #ee7fac;
 
   /* 글꼴 */
   --font-base: 'Noto Sans KR', system-ui, sans-serif;
@@ -25,3 +31,4 @@
   --space-4: 24px;
   --radius: 8px;
 }
+

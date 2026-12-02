@@ -1,0 +1,19 @@
+.cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-3); margin-bottom: var(--space-4); }
+.card { padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius); background: var(--color-surface); }
+.card h2 { margin: 0; font-size: var(--text-sm); font-weight: 400; color: var(--color-text-sub); }
+.card-value { margin: var(--space-1) 0; font-size: var(--text-lg); font-weight: 700; }
+.card .notice { margin: 0; }
+
+.alert-list { margin: 0 0 var(--space-4); padding: 0; list-style: none; border: 1px solid var(--color-border); border-radius: var(--radius); background: var(--color-surface); }
+.alert-list li + li { border-top: 1px solid var(--color-border); }
+.alert-list a { display: block; padding: var(--space-2) var(--space-3); color: var(--color-text); text-decoration: none; }
+.alert-list a:hover { background: var(--color-bg); }
+.alert-label { display: inline-block; width: 8em; color: var(--color-danger); font-weight: 600; }
+
+.shortcuts { display: flex; gap: var(--space-2); }
+.shortcuts .btn { text-decoration: none; }
+
+.charts { display: grid; grid-template-columns: 2fr 1fr; gap: var(--space-3); margin-top: var(--space-4); align-items: start; }
+.chart-head { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); }
+.chart-head h2 { margin-right: auto; }
+.charts details { margin-top: var(--space-2); font-size: var(--text-sm); }

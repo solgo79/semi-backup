@@ -27,3 +27,40 @@ export const lots = [
 
 // 출고 전(접수) 주문 수량 합계, 키는 'item_code-kind_code'
 export const pendingQty = { '253-00': 40, '226-00': 30, '151-00': 120, '152-01': 80 }
+
+// API 40번 요약 카드 (화면설계서 SCR-04 예시 값). expiring_lots 는 api 에서 로트로 센다
+export const dashboardSummary = {
+  yesterday_sales: 3482000,
+  yesterday_ship_count: 18,
+  month_discard_loss: 412300,
+  month_discard_lots: 23,
+  pending_orders: 12,
+  short_orders: 1,
+}
+
+// API 35번 중 로트로 계산할 수 없는 알림 (계약·거래처 가짜 데이터가 아직 없어서 고정)
+export const fixedAlerts = [
+  { type: 'price', contract_id: 'CT-20261019-CL001', client_name: '싱싱마트', item_code: '242', kind_code: '00', item_name: '풋고추', kind_name: '풋고추(녹광 등)', valid_from: '2026-10-19', unit_price: 6280, recent3_price: 5900, margin_now: 0.0644 },
+  { type: 'contract', contract_id: 'CT-20261102-CL001', client_name: '싱싱마트', start_date: '2026-11-02' },
+  { type: 'contract', contract_id: 'CT-20261102-CL002', client_name: '한빛식자재', start_date: '2026-11-02' },
+  { type: 'contract', contract_id: 'CT-20261102-CL003', client_name: '그린푸드', start_date: '2026-11-02' },
+  { type: 'forecast', client_id: 'CL-003', client_name: '그린푸드', record_days: 3 },
+]
+
+// API 40번 sales 모양의 주별 판매 (가짜). 08-03(월)부터 10-26(월)까지 13주, 분류마다 주 매출 기준값에서 ±20% 흔든다
+// 기준값 합은 주 2,390만 원 ≈ 요약 카드 '어제 매출' 348만 원 × 주 6~7일
+const CATEGORY_WEEK = { 채소: [8800000, 1800], 나물: [2200000, 5000], 과일: [7000000, 4500], 버섯: [1500000, 3500], 서류: [4400000, 2500] } // [주 매출 기준(원), 원/kg]
+export const weeklySales = Array.from({ length: 13 }, (_, i) => {
+  const monday = new Date(Date.UTC(2026, 7, 3 + i * 7)).toISOString().slice(0, 10)
+  return Object.entries(CATEGORY_WEEK).map(([key, [base, price]], k) => {
+    const amount = Math.round((base * (1 + 0.2 * Math.sin(i / 2 + k))) / 1000) * 1000
+    return { period: monday, key, sold_qty: Math.round(amount / price), sales_amount: amount }
+  })
+}).flat()
+
+// 거래처별 매출 비율 (가짜). 그린푸드는 10-27 에 등록해서 아주 적다
+export const clientShares = [
+  { client_id: 'CL-001', name: '싱싱마트', share: 0.55 },
+  { client_id: 'CL-002', name: '한빛식자재', share: 0.44 },
+  { client_id: 'CL-003', name: '그린푸드', share: 0.01 },
+]
