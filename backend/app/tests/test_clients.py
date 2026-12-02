@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import sessionmaker
 
 from app.core import security
-from app.models import Account, AuctionPrice, AuthSession, Client, CustomerOrder, InventoryLot, OrderLine, PriceContract, PriceContractLine, Product, Setting
+from app.models import Account, AuctionPrice, AuthSession, Client, CustomerOrder, OrderLine, PriceContract, PriceContractLine, Product, Setting
 from app.models.price_forecast import PriceForecast
 from app.schemas.client import ClientCreate, ClientPasswordReset, ClientUpdate
 from app.schemas.user import LoginRequest
@@ -26,7 +26,7 @@ class ClientAPITest(fixtures.RefreshTokenTest):
     def setUpClass(cls):
         super().setUpClass()
         with cls.test_engine.begin() as db:
-            for model in (PriceContractLine, InventoryLot, AuctionPrice, PriceForecast):
+            for model in (PriceContractLine, AuctionPrice, PriceForecast):
                 model.__table__.create(db)
 
     def payload(self, login_id=None):
