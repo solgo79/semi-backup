@@ -18,6 +18,7 @@ from app.routers.client import router as client_router
 from app.routers.dashboard import router as dashboard_router
 from app.routers.inbound import router as inbound_router
 from app.routers.inventory import router as inventory_router
+
 from app.routers.price import admin_router as admin_price_router
 from app.routers.price import router as product_router
 from app.routers.setting import router as setting_router
@@ -49,6 +50,7 @@ app.include_router(inbound_router)
 app.include_router(inventory_router)
 app.include_router(statistics_router)
 app.include_router(dashboard_router)
+app.include_router(order_detail_router)
 
 
 def _declared_field_path(annotation, location: tuple) -> str:
