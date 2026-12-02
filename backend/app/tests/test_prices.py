@@ -4,10 +4,11 @@ from decimal import Decimal
 from unittest.mock import patch
 
 import jwt
-from sqlalchemy import inspect, select
+from sqlalchemy import select
 
 from app.core import security
 from app.models import AuctionPrice, Client, Product, Setting
+from app.models.price_forecast import PriceForecast
 from app.services import price_service, rtr_service
 from app.tests import test_settings as fixtures
 
@@ -20,10 +21,6 @@ class PriceAPITest(fixtures.SettingsAPITest):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        with cls.test_engine.begin() as db:
-            if not inspect(db).default_schema_name.startswith("produce_dev_rtr_test_"):
-                raise RuntimeError("Wrong test database")
-            AuctionPrice.__table__.create(db)
         with cls.sessions.begin() as db:
             for item, name, kind, category in (
                 ("001", "Sweet potato", "Chestnut", "Roots"),
@@ -33,6 +30,8 @@ class PriceAPITest(fixtures.SettingsAPITest):
                 db.add(Product(item_code=item, kind_code="00", item_name=name, kind_name=kind,
                                category=category, unit="kg", shelf_days=10, market="Test", rank_code="01"))
             db.flush()
+            db.add(PriceForecast(base_date=BASE_DATE, item_code="001", kind_code="00", pred_price=101,
+                                 buffer_rate=Decimal("0"), use_model=1, volatile=0, model_version="test"))
             for item, day, price in (
                 ("001", date(2026, 9, 30), 50),
                 ("001", date(2026, 10, 1), 60),

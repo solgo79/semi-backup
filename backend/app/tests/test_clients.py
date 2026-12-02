@@ -10,7 +10,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import sessionmaker
 
 from app.core import security
-from app.models import Account, AuthSession, Client, CustomerOrder, OrderLine, PriceContract, PriceContractLine, Product, Setting
+from app.models import Account, AuctionPrice, AuthSession, Client, CustomerOrder, OrderLine, PriceContract, PriceContractLine, Product, Setting
+from app.models.price_forecast import PriceForecast
 from app.schemas.client import ClientCreate, ClientPasswordReset, ClientUpdate
 from app.schemas.user import LoginRequest
 from app.services import client_service as service, rtr_service as rtr
@@ -25,7 +26,8 @@ class ClientAPITest(fixtures.RefreshTokenTest):
     def setUpClass(cls):
         super().setUpClass()
         with cls.test_engine.begin() as db:
-            PriceContractLine.__table__.create(db)
+            for model in (PriceContractLine, AuctionPrice, PriceForecast):
+                model.__table__.create(db)
 
     def payload(self, login_id=None):
         return {
@@ -89,6 +91,16 @@ class ClientAPITest(fixtures.RefreshTokenTest):
             self.assertIn(expected, {row["client_id"] for row in found})
 
     def test_client_creation_auth_draft_and_boundary(self):
+        key = ("T_901", "00")
+        day = date(2026, 10, 30)
+        with self.sessions.begin() as db:
+            db.add(Product(item_code=key[0], kind_code=key[1], item_name="Fixture",
+                           kind_name="Fixture", category="Test", unit="kg", shelf_days=7,
+                           market="Test", rank_code="01"))
+            db.flush()
+            db.add(AuctionPrice(item_code=key[0], kind_code=key[1], price_date=day, price=2000))
+            db.add(PriceForecast(base_date=day, item_code=key[0], kind_code=key[1], pred_price=2400,
+                                 buffer_rate=Decimal("0"), use_model=1, volatile=0, model_version="test"))
         token = self.admin_token()
         body = self.payload()
         status, _, raw = self.http("POST", "/api/admin/clients", token=token, body=body)
@@ -106,8 +118,10 @@ class ClientAPITest(fixtures.RefreshTokenTest):
             self.assertTrue(account.password_hash != self.password and security.verify_password(self.password, account.password_hash))
             self.assertEqual((contract.start_date, contract.end_date, contract.status, contract.confirmed_by, contract.confirmed_at),
                              (date(2026,10,30), date(2026,11,1), "초안", None, None))
-            self.assertEqual(db.scalar(select(func.count()).select_from(PriceContractLine)
-                .where(PriceContractLine.contract_id == contract.contract_id)), 0)
+            line = db.get(PriceContractLine, (contract.contract_id, *key, day))
+            self.assertEqual((line.recent_price, line.pred_price, line.base_cost, line.suggested_price,
+                              line.unit_price, line.volatile, line.is_active, line.reason, line.changed_by),
+                             (2000, 2400, 2200, 2710, 2710, 0, 1, None, None))
         self.http_login(LoginRequest(login_id=body["login_id"],password=self.password))
         for login_id in (self.admin.login_id, body["login_id"]):
             self.assert_http_error(self.http("POST", "/api/admin/clients", token=token,
