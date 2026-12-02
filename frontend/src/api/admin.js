@@ -45,3 +45,94 @@ export async function getInventoryLots(itemCode, kindCode) {
     }))
     .sort((a, b) => a.expire_date.localeCompare(b.expire_date))
 }
+
+
+const productOf = (l) => products.find((p) => keyOf(p) === keyOf(l))
+
+// API 27번 (값을 비우면 걸러내지 않는다, 최근 입고 먼저)
+export async function getLots({ from = '', to = '', remaining = false } = {}) {
+  return lots
+    .filter(
+      (l) =>
+        (!from || l.auction_date >= from) &&
+        (!to || l.auction_date <= to) &&
+        (!remaining || l.current_qty > 0),
+    )
+    .map((l) => {
+      const p = productOf(l)
+      return {
+        ...l,
+        item_name: p.item_name,
+        kind_name: p.kind_name,
+        discarded_qty: l.discarded_qty ?? 0,
+        discarded_date: l.discarded_date ?? null,
+      }
+    })
+    .sort((a, b) => b.auction_date.localeCompare(a.auction_date))
+}
+
+// API 28번 (소비기한만 고친다)
+export async function updateLotExpire(lotId, expireDate) {
+  const lot = lots.find((l) => l.lot_id === lotId)
+  if (!lot) throw new Error('없는 입고 건입니다') // 실제 API는 404
+  if (lot.discarded_qty) throw new Error('이미 폐기한 입고 건입니다') // 실제 API는 400
+  if (expireDate < lot.auction_date) throw new Error('소비기한은 입고일보다 앞일 수 없습니다') // 400
+  lot.expire_date = expireDate
+  return lot
+}
+
+const isPositiveInt = (s) => /^[1-9]\d*$/.test(s ?? '')
+// 2026-02-30 같은 없는 날짜는 다음 달로 넘어가서 원래 글자와 달라진다
+const isDate = (s) => !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s
+const addDays = (date, n) => {
+  const d = new Date(date) // 'YYYY-MM-DD' 는 UTC 자정으로 읽힌다
+  d.setUTCDate(d.getUTCDate() + n)
+  return d.toISOString().slice(0, 10)
+}
+
+// API 26번
+// shortcut: 서버가 할 CSV 검사를 브라우저에서 흉내 낸다 (따옴표 든 칸은 못 읽음). axios 로 바꿀 때 통째로 지운다
+export async function uploadLots(file) {
+  const lines = (await file.text()).trim().split(/\r?\n/).slice(1) // 첫 줄은 제목
+  if (lines.length === 0) throw new Error('입고할 줄이 없습니다')
+
+  const errors = []
+  const seen = new Set() // 파일 안에서 본 줄
+  const rows = lines.map((line, i) => {
+    const row = i + 2 // 파일 줄 번호 (제목 = 1)
+    const [item_code, kind_code, auction_date, in_qty, in_price] = line.split(',').map((s) => s.trim())
+    const p = products.find((it) => it.item_code === item_code && it.kind_code === kind_code)
+    if (!p) errors.push({ row, message: `없는 품종 코드 (${item_code}/${kind_code})` })
+    if (!isDate(auction_date)) errors.push({ row, message: '경매일 형식이 틀렸습니다 (YYYY-MM-DD)' })
+    else if (auction_date > TODAY) errors.push({ row, message: '경매일이 기준 날짜보다 뒤입니다' })
+    if (!isPositiveInt(in_qty)) errors.push({ row, message: '입고량은 1 이상 정수여야 합니다' })
+    if (!isPositiveInt(in_price)) errors.push({ row, message: '낙찰가는 1 이상 정수여야 합니다' })
+    // 품종·경매일·입고량·낙찰가가 모두 같으면 같은 낙찰로 본다
+    const key = [item_code, kind_code, auction_date, in_qty, in_price].join(',')
+    if (seen.has(key)) errors.push({ row, message: '파일 안에 같은 줄이 있습니다' })
+    else if (lots.some((l) => [l.item_code, l.kind_code, l.auction_date, l.in_qty, l.in_price].join(',') === key))
+      errors.push({ row, message: '이미 입고된 줄입니다' })
+    seen.add(key)
+    return { p, auction_date, in_qty: Number(in_qty), in_price: Number(in_price) }
+  })
+  // 한 줄이라도 틀리면 아무것도 저장하지 않는다
+  if (errors.length) throw Object.assign(new Error('CSV에 오류가 있습니다'), { errors })
+
+  const lotIds = rows.map(({ p, auction_date, in_qty, in_price }) => {
+    const sameDay = lots.filter((l) => l.auction_date === auction_date)
+    const seq = Math.max(0, ...sameDay.map((l) => Number(l.lot_id.slice(-6)))) + 1
+    const lot_id = `LOT-${auction_date.replaceAll('-', '')}-${String(seq).padStart(6, '0')}`
+    lots.push({
+      lot_id,
+      item_code: p.item_code,
+      kind_code: p.kind_code,
+      auction_date,
+      expire_date: addDays(auction_date, p.shelf_days),
+      in_qty,
+      in_price,
+      current_qty: in_qty,
+    })
+    return lot_id
+  })
+  return { saved: lotIds.length, lot_ids: lotIds }
+}
