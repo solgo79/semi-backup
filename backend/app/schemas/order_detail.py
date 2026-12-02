@@ -13,10 +13,10 @@ class OrderLineResponse(BaseModel):
     amount : int
     
 class OrderDetailResponse(BaseModel):
-    order_date : str
+    order_id : str
     contract_id : str
     order_date : date
     status : Literal["접수","출고","취소"]
     shipped_date : date|None
     total_amount : int
-    line : list[OrderLineResponse]
+    lines : list[OrderLineResponse]
