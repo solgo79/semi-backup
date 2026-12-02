@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.security import hash_password
 from app.models import Account, Client, CustomerOrder, Setting
 from app.schemas.client import ClientCreate, ClientCreated, ClientListItem, ClientPasswordReset, ClientRecord, ClientUpdate
-from app.services.price_contract_service import add_initial_contract
+from app.services.price_contract_service import RecommendationError, add_draft_contract_lines, add_initial_contract
 from app.services.rtr_service import revoke_account_sessions
 
 
@@ -113,10 +113,19 @@ def create_client(sessions: sessionmaker, request: ClientCreate) -> ClientCreate
                 name=request.manager, role="user", password_hash=password_hash,
             ))
             contract = add_initial_contract(db, client, setting.contract_start)
+            db.flush()
+            add_draft_contract_lines(db, contract, setting, client)
+            db.flush()
             result = ClientCreated(
                 **_client_record(client, request.login_id).model_dump(), contract_id=contract.contract_id,
             )
         return result
+    except RecommendationError as exc:
+        if exc.code in {"INVENTORY_TABLE_UNAVAILABLE", "FORECAST_TABLE_UNAVAILABLE", "FORECAST_NOT_FOUND"}:
+            raise HTTPException(
+                503, detail={"code": "CONTRACT_RECOMMENDATION_UNAVAILABLE", "message": "최초 계약 추천가를 생성할 수 없습니다"},
+            ) from None
+        raise _write_failed() from None
     except IntegrityError as exc:
         if _mysql_error_number(exc) == 1062:
             with sessions() as db:
