@@ -90,7 +90,7 @@ function DashboardPage() {
       </section>
 
       <nav className="shortcuts" aria-label="바로 가기">
-        <Link className="btn" to="/admin/inventory">낙찰 내역 업로드</Link>
+        <Link className="btn" to="/admin/inventory?tab=lots">낙찰 내역 업로드</Link>
         <Link className="btn" to="/admin/orders">접수 주문 출고</Link>
         <Link className="btn" to="/admin/contracts">계약 초안 확인</Link>
         <Link className="btn" to="/admin/forecast">내일 구매량 보기</Link>

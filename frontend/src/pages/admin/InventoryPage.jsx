@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { getInventory, getInventoryLots } from '../../api/admin'
 import { CATEGORIES, fmt, keyOf, nameOf } from '../../utils/format'
 import LotsTab from './LotsTab'
@@ -11,32 +12,39 @@ const STOCK_FILTERS = {
   '재고 없음': (r) => r.stock_qty === 0,
 }
 
+
 function InventoryPage() {
+  // 대시보드에서 ?item=253-00 (임박 알림) 이나 ?tab=lots (업로드 바로 가기) 로 들어올 수 있다
+  const [params] = useSearchParams()
   const [rows, setRows] = useState(null)
   const [category, setCategory] = useState('전체')
   const [q, setQ] = useState('')
   const [stockFilter, setStockFilter] = useState('전체')
-  const [selected, setSelected] = useState(null) // 누른 품종 행
+  const [selectedKey, setSelectedKey] = useState(() => params.get('item')) // 누른 품종 'item_code-kind_code'
   const [lots, setLots] = useState([])
-  const [tab, setTab] = useState('품종별 재고')
+  const [tab, setTab] = useState(() => (params.get('tab') === 'lots' ? '입고 로트' : '품종별 재고'))
 
-  // 입고 로트 탭에서 고친 내용이 보이게, 이 탭으로 올 때마다 다시 받는다
+  
+  // 탭을 바꿀 때마다 다시 받는다 (입고 로트 탭에서 고친 내용이 보이게)
   useEffect(() => {
-    if (tab === '품종별 재고') getInventory().then(setRows)
+    getInventory().then(setRows)
   }, [tab])
 
   useEffect(() => {
-    if (!selected) return
+    if (!selectedKey) return
     let ignore = false // 다른 품종을 빨리 누를 때 늦게 온 예전 응답은 버린다
-    getInventoryLots(selected.item_code, selected.kind_code).then((data) => {
+    const [itemCode, kindCode] = selectedKey.split('-')
+    getInventoryLots(itemCode, kindCode).then((data) => {
       if (!ignore) setLots(data)
     })
     return () => {
       ignore = true
     }
-  }, [selected])
+  }, [selectedKey])
 
   if (!rows) return <p>불러오는 중…</p>
+
+  const selected = rows.find((r) => keyOf(r) === selectedKey)
 
   const shown = rows.filter(
     (r) =>
@@ -58,7 +66,7 @@ function InventoryPage() {
             aria-pressed={t === tab}
             onClick={() => {
               setTab(t)
-              setSelected(null)
+              setSelectedKey(null)
             }}
           >
             {t}
@@ -119,11 +127,11 @@ function InventoryPage() {
         <tbody>
           {shown.map((r) => {
             const shortage = r.pending_qty - r.stock_qty
-            const isSelected = selected && keyOf(selected) === keyOf(r)
+            const isSelected = keyOf(r) === selectedKey
             return (
               <tr key={keyOf(r)} className={isSelected ? 'is-selected' : ''}>
                 <td>
-                  <button type="button" className="link-btn" onClick={() => setSelected(r)}>
+                  <button type="button" className="link-btn" onClick={() => setSelectedKey(keyOf(r))}>
                     {nameOf(r)}
                   </button>
                 </td>
