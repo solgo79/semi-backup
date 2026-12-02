@@ -44,7 +44,18 @@ function LotsTab() {
     const form = e.currentTarget // await 뒤에는 currentTarget 이 비어서 미리 잡아 둔다
     setUpload(null)
     try {
-      const res = await uploadLots(file)
+    let res
+      try {
+        res = await uploadLots(file)
+      } catch (err) {
+        if (err.code !== 'LOT_DUPLICATE') throw err // 다른 오류는 아래 catch 로
+        const rows = err.duplicates.map((d) => `${d.row}번째 줄 (${d.lot_id})`).join(', ')
+        if (!window.confirm(`이미 입고된 것과 같은 줄이 있습니다: ${rows}\n같은 낙찰을 또 산 게 맞으면 확인을 누르세요.`)) {
+          setUpload({ ok: false, message: '올리기를 취소했습니다. 저장한 것은 없습니다', errors: [] })
+          return
+        }
+        res = await uploadLots(file, true)
+      }
       setUpload({ ok: true, message: `${res.saved}건 입고했습니다`, errors: [] })
       setFile(null)
       form.reset() // 파일 칸 비우기
