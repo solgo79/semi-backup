@@ -23,7 +23,7 @@ from app.routers.price import admin_router as admin_price_router
 from app.routers.price import router as product_router
 from app.routers.setting import router as setting_router
 from app.routers.statistics import router as statistics_router
-
+from app.routers.user_order_detail import router as order_detail_router
 
 # ==============================
 # FastAPI 서버 설정
