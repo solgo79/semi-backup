@@ -91,13 +91,13 @@ const addDays = (date, n) => {
 }
 
 // API 26번
-// shortcut: 서버가 할 CSV 검사를 브라우저에서 흉내 낸다 (따옴표 든 칸은 못 읽음). axios 로 바꿀 때 지우되, 같은 낙찰 줄 검사는 서버에 없으니 화면(LotsTab)으로 옮긴다
-export async function uploadLots(file) {
+// shortcut: 서버가 할 CSV 검사·같은 낙찰 확인(409)을 브라우저에서 흉내 낸다 (따옴표 든 칸은 못 읽음). axios 로 바꿀 때 지운다
+export async function uploadLots(file, confirm = false) {
   const lines = (await file.text()).trim().split(/\r?\n/).slice(1) // 첫 줄은 제목
   if (lines.length === 0) throw new Error('입고할 줄이 없습니다')
 
   const errors = []
-  const seen = new Set() // 파일 안에서 본 줄
+  const duplicates = [] // 이미 입고된 건과 네 값이 같은 줄
   const rows = lines.map((line, i) => {
     const row = i + 2 // 파일 줄 번호 (제목 = 1)
     const [item_code, kind_code, auction_date, in_qty, in_price] = line.split(',').map((s) => s.trim())
@@ -107,16 +107,21 @@ export async function uploadLots(file) {
     else if (auction_date > TODAY) errors.push({ row, message: '경매일이 기준 날짜보다 뒤입니다' })
     if (!isPositiveInt(in_qty)) errors.push({ row, message: '입고량은 1 이상 정수여야 합니다' })
     if (!isPositiveInt(in_price)) errors.push({ row, message: '낙찰가는 1 이상 정수여야 합니다' })
-    // 품종·경매일·입고량·낙찰가가 모두 같으면 같은 낙찰로 본다
-    const key = [item_code, kind_code, auction_date, in_qty, in_price].join(',')
-    if (seen.has(key)) errors.push({ row, message: '파일 안에 같은 줄이 있습니다' })
-    else if (lots.some((l) => [l.item_code, l.kind_code, l.auction_date, l.in_qty, l.in_price].join(',') === key))
-      errors.push({ row, message: '이미 입고된 줄입니다' })
-    seen.add(key)
+    // 품종·경매일·입고량·낙찰가가 모두 같으면 같은 파일을 또 올렸을 수 있다 (파일 안 같은 줄은 진짜 낙찰일 수 있어 막지 않음)
+    const same = lots.find(
+      (l) =>
+        l.item_code === item_code && l.kind_code === kind_code && l.auction_date === auction_date &&
+        l.in_qty === Number(in_qty) && l.in_price === Number(in_price),
+    )
+    if (same) duplicates.push({ row, lot_id: same.lot_id })
     return { p, auction_date, in_qty: Number(in_qty), in_price: Number(in_price) }
   })
   // 한 줄이라도 틀리면 아무것도 저장하지 않는다
   if (errors.length) throw Object.assign(new Error('CSV에 오류가 있습니다'), { errors })
+
+  // 400 오류가 없을 때만 묻는다. confirm=true 로 다시 보내면 그대로 저장
+  if (duplicates.length && !confirm)
+    throw Object.assign(new Error('이미 입고된 것과 같은 줄이 있습니다'), { code: 'LOT_DUPLICATE', duplicates })
 
   const lotIds = rows.map(({ p, auction_date, in_qty, in_price }) => {
     const sameDay = lots.filter((l) => l.auction_date === auction_date)
