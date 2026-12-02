@@ -18,6 +18,8 @@ from app.routers.client import router as client_router
 from app.routers.dashboard import router as dashboard_router
 from app.routers.inbound import router as inbound_router
 from app.routers.inventory import router as inventory_router
+from app.routers.price import admin_router as admin_price_router
+from app.routers.price import router as product_router
 from app.routers.setting import router as setting_router
 from app.routers.statistics import router as statistics_router
 
@@ -41,6 +43,8 @@ app.add_middleware(
 app.include_router(auth_router)
 app.include_router(client_router)
 app.include_router(setting_router)
+app.include_router(product_router)
+app.include_router(admin_price_router)
 app.include_router(inbound_router)
 app.include_router(inventory_router)
 app.include_router(statistics_router)
